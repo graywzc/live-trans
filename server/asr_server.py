@@ -49,6 +49,12 @@ OLLAMA_MODEL = os.getenv("LIVETRANS_OLLAMA_MODEL", "qwen3.5:9b")
 # ~15s, which would stall a caption mid-session after any quiet stretch.
 OLLAMA_KEEP_ALIVE = os.getenv("LIVETRANS_OLLAMA_KEEP_ALIVE", "30m")
 OLLAMA_TIMEOUT = float(os.getenv("LIVETRANS_OLLAMA_TIMEOUT", "30"))
+# Given no speech (silence, music, noise the VAD let through), Whisper
+# confidently emits YouTube outros like ご視聴ありがとうございました. Its own
+# filter misses them because it also demands a low avg_logprob, and these come
+# out with logprob near 0. no_speech_prob alone separates them: ~0.8 for
+# silence/noise/tones against <0.3 for real speech, noisy speech, and "はい".
+NO_SPEECH_THRESHOLD = float(os.getenv("LIVETRANS_NO_SPEECH_THRESHOLD", "0.6"))
 
 _OLLAMA_PROMPT = (
     "Translate this Japanese to natural English. "
@@ -148,7 +154,17 @@ def run_whisper(audio, beam_size=3, task="transcribe"):
         segments, _ = _asr.transcribe(
             audio, language="ja", task=task, beam_size=beam_size, vad_filter=False
         )
-        return [s.text.strip() for s in segments if s.text.strip()]
+        texts = []
+        for s in segments:
+            text = s.text.strip()
+            if not text:
+                continue
+            if s.no_speech_prob > NO_SPEECH_THRESHOLD:
+                print(f"dropped likely hallucination {text!r} "
+                      f"(no_speech_prob={s.no_speech_prob:.2f})", flush=True)
+                continue
+            texts.append(text)
+        return texts
 
 
 def _ollama_generate(text, timeout, prompt=_OLLAMA_PROMPT):
