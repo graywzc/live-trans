@@ -3,6 +3,7 @@ import SwiftUI
 /// A looked-up selection, set out the way jisho.org sets out a word: the
 /// headword under its reading, tags, numbered meanings under their part of
 /// speech, then the grammar. All of it can be selected and looked up in turn.
+/// An entry from jisho.org says so, and is in jisho.org's English.
 /// Shared by the Mac's panel and the phone's sheet, through each app's
 /// `Palette` and `SelectableText`.
 struct LookupView: View {
@@ -19,6 +20,9 @@ struct LookupView: View {
             HStack(spacing: 6) {
                 Image(systemName: Self.symbol)
                 SelectableText(lookup.text, size: fontSize * 0.85, weight: .semibold, color: Palette.gray)
+                if lookup.source == .jisho {
+                    Text("jisho.org")
+                }
                 if isLoading {
                     ProgressView()
                         .controlSize(.small)
@@ -43,6 +47,11 @@ struct LookupView: View {
                         }
                     }
                 }
+            }
+            if lookup.source == .jisho, lookup.isEmpty, lookup.error == nil, !isLoading {
+                Text("jisho.org has no entry for this.")
+                    .foregroundStyle(.gray)
+                    .font(.callout)
             }
             if let error = lookup.error {
                 Label(error, systemImage: "exclamationmark.triangle")
@@ -101,7 +110,7 @@ private struct EntryView: View {
 
     /// jisho.org's green for a common word; grey for the rest.
     private static func color(ofTag tag: String) -> Color {
-        tag.contains("常用") ? Color(red: 0.35, green: 0.6, blue: 0.2) : Color(white: 0.35)
+        tag.contains("常用") || tag == Jisho.commonTag ? Color(red: 0.35, green: 0.6, blue: 0.2) : Color(white: 0.35)
     }
 }
 

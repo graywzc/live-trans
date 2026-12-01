@@ -14,7 +14,7 @@ struct Sense: Equatable, Identifiable {
 }
 
 /// A word as a dictionary has it: jisho.org's headword, reading, tags and
-/// numbered meanings, written by the LLM instead of looked up.
+/// numbered meanings, from jisho.org itself or written by the LLM after it.
 struct DictionaryEntry: Equatable, Identifiable {
     let id: Int
     var headword: String
@@ -32,16 +32,45 @@ struct GrammarPoint: Equatable, Identifiable {
 /// Text selected in the analysis and looked up, and what has arrived about it
 /// so far: an entry per word, then the grammar in the selection as it stands.
 struct Lookup: Equatable, Identifiable {
+    /// Where the entries come from. The Mac's panel looks a selection up on
+    /// jisho.org, whose entries can be relied on and so go along with later
+    /// questions; the phone's word menu still has the LLM write one, with
+    /// the grammar, and that stays out of them.
+    enum Source: Equatable {
+        case jisho
+        case llm
+    }
+
     let id: Int
     let text: String
-    /// The sentence it was selected while reading, which goes along with it.
+    /// The sentence it was selected while reading: it goes to the LLM with
+    /// the selection, and names the sentence a jisho.org entry was for.
     var sentence = ""
+    var source = Source.llm
     var entries: [DictionaryEntry] = []
     var grammar: [GrammarPoint] = []
     var error: String?
 
     var isEmpty: Bool {
         entries.isEmpty && grammar.isEmpty
+    }
+
+    /// jisho.org's entries as reference for the LLM, in jisho.org's own
+    /// English; nil for what the LLM wrote, or what jisho.org didn't have.
+    var reference: String? {
+        guard source == .jisho, !entries.isEmpty else { return nil }
+        var lines = ["我在读「\(sentence)」时在 jisho.org 查了「\(text)」，词条如下："]
+        for entry in entries {
+            let reading = entry.reading.isEmpty || entry.reading == entry.headword ? "" : "【\(entry.reading)】"
+            let tags = entry.tags.isEmpty ? "" : "（\(entry.tags.joined(separator: ", "))）"
+            lines.append("\(entry.headword)\(reading)\(tags)")
+            for (index, sense) in entry.senses.enumerated() {
+                let pos = sense.partOfSpeech.isEmpty ? "" : "[\(sense.partOfSpeech)] "
+                let note = sense.note.isEmpty ? "" : " (\(sense.note))"
+                lines.append("\(index + 1). \(pos)\(sense.definition)\(note)")
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 
     mutating func apply(_ event: LookupEvent) {

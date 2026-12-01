@@ -6,8 +6,9 @@ import Observation
 ///
 /// Nothing about an analysis is remembered on the server. A request carries
 /// the instructions and the one sentence; for a follow-up question, what the
-/// panel is showing: the sentences analyzed, and the questions about them;
-/// for a lookup, the selected text and its sentence. It goes to the
+/// panel is showing: the sentences analyzed, the questions about them and
+/// the jisho.org entries looked up; for the phone's lookup, the selected
+/// text and its sentence. It goes to the
 /// inference server itself, not through an agent or a memory
 /// layer in front of one; and the session keeps no cache or cookies.
 struct AnalysisClient {
@@ -170,9 +171,14 @@ final class SentenceAnalyzer {
     /// they for it.
     private var lookupTask: Task<Void, Never>?
     private let makeClient: () -> AnalysisClient?
+    private let searchJisho: (String) async throws -> [DictionaryEntry]
 
-    init(makeClient: @escaping () -> AnalysisClient? = { AppSettings.analysisClient }) {
+    init(
+        makeClient: @escaping () -> AnalysisClient? = { AppSettings.analysisClient },
+        searchJisho: @escaping (String) async throws -> [DictionaryEntry] = { try await Jisho.search($0) }
+    ) {
         self.makeClient = makeClient
+        self.searchJisho = searchJisho
     }
 
     /// Whether the caption's sentence is in the thread.
@@ -323,15 +329,36 @@ final class SentenceAnalyzer {
         ask(last.question, quoting: last.quote)
     }
 
-    /// Look up text selected in the panel: a word, a conjugated form, a
-    /// phrase, a term from an explanation. The sentence that goes with it is
-    /// the one the selection was in, or was under: that of the analysis at or
-    /// before `itemID`, the newest without one. Its entry goes at the end of
-    /// the thread. One at a time; the one before keeps what it has.
-    func lookUp(_ text: String, under itemID: Int? = nil) {
+    /// Look up text selected in the panel on jisho.org: a word, a
+    /// conjugated form, a phrase. jisho.org gets the text alone; the sentence
+    /// it was in, or was under (that of the analysis at or before `itemID`,
+    /// the newest without one), is kept with the entries, which go at the end
+    /// of the thread and, being a dictionary's, along with later questions.
+    /// One lookup at a time; the one before keeps what it has.
+    func lookUpOnJisho(_ text: String, under itemID: Int? = nil) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let sentence = sentence(under: itemID) else { return }
-        lookUp(text, in: sentence)
+        lookUpOnJisho(text, in: sentence)
+    }
+
+    private func lookUpOnJisho(_ text: String, in sentence: String) {
+        lookupTask?.cancel()
+        let id = nextID
+        nextID += 1
+        lookups.append(Lookup(id: id, text: text, sentence: sentence, source: .jisho))
+        reveal(id)
+        lookingUp = id
+        lookupTask = Task {
+            do {
+                let entries = try await searchJisho(text)
+                guard !Task.isCancelled else { return }
+                updateLookup(id) { $0.entries = entries }
+            } catch {
+                guard !Task.isCancelled else { return }
+                updateLookup(id) { $0.error = error.localizedDescription }
+            }
+            lookingUp = nil
+        }
     }
 
     /// That of the analysis at or before the item, the newest without one.
@@ -339,8 +366,9 @@ final class SentenceAnalyzer {
         (analyses.last { $0.id <= itemID ?? .max } ?? analyses.first)?.sentence
     }
 
-    /// Look up `text` as said in `sentence`, given outright: the phone's
-    /// long press on a word of a caption that may not be in the thread.
+    /// Have the LLM write an entry for `text` as said in `sentence`, with
+    /// its grammar: the phone's long press on a word of a caption that may
+    /// not be in the thread.
     func lookUp(_ text: String, in sentence: String) {
         lookupTask?.cancel()
         let id = nextID
@@ -380,7 +408,10 @@ final class SentenceAnalyzer {
     func retryLookup(_ id: Int) {
         guard let index = lookups.firstIndex(where: { $0.id == id }), lookups[index].error != nil else { return }
         let lookup = lookups.remove(at: index)
-        lookUp(lookup.text, in: lookup.sentence)
+        switch lookup.source {
+        case .jisho: lookUpOnJisho(lookup.text, in: lookup.sentence)
+        case .llm: lookUp(lookup.text, in: lookup.sentence)
+        }
     }
 
     /// Anything being written: an analysis, an answer, an entry.

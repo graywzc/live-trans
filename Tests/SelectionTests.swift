@@ -18,6 +18,52 @@ final class JishoTests: XCTestCase {
 
     func testNothingToSearchFor() {
         XCTAssertNil(Jisho.searchURL(for: " \n"))
+        XCTAssertNil(Jisho.apiURL(for: " \n"))
+    }
+
+    func testTheAPITakesTheSelectionAsItsKeyword() {
+        XCTAssertEqual(
+            Jisho.apiURL(for: " 食べ た\n")?.absoluteString,
+            "https://jisho.org/api/v1/search/words?keyword=%E9%A3%9F%E3%81%B9%20%E3%81%9F"
+        )
+    }
+
+    /// Shaped like jisho.org's answer for 辛い, cut down.
+    func testTheAPIsWordsBecomeEntries() throws {
+        let json = #"""
+            {"meta": {"status": 200}, "data": [
+              {"slug": "辛い", "is_common": true, "tags": [], "jlpt": ["jlpt-n5"],
+               "japanese": [{"word": "辛い", "reading": "からい"}],
+               "senses": [
+                 {"english_definitions": ["spicy", "hot"], "parts_of_speech": ["I-adjective (keiyoushi)"],
+                  "tags": [], "info": [], "see_also": []},
+                 {"english_definitions": ["painful", "bitter"], "parts_of_speech": [],
+                  "tags": ["Usually written using kana alone"], "info": ["esp. of feelings"], "see_also": ["辛い つらい"]}]},
+              {"slug": "5180c2f2d5dda7b2c600b1b0", "is_common": false, "tags": [], "jlpt": [],
+               "japanese": [{"word": "辛い"}],
+               "senses": [{"english_definitions": ["A film"], "parts_of_speech": ["Wikipedia definition"]}]},
+              {"slug": "からい", "is_common": false, "tags": [], "jlpt": [],
+               "japanese": [{"reading": "からい"}],
+               "senses": [{"english_definitions": ["salty"], "parts_of_speech": ["Expression"]}]}
+            ]}
+            """#
+        let entries = try Jisho.entries(fromAPI: Data(json.utf8))
+        XCTAssertEqual(entries.map(\.headword), ["辛い", "からい"], "a Wikipedia title is not a word")
+        XCTAssertEqual(entries.map(\.id), [0, 1])
+        XCTAssertEqual(entries[0].reading, "からい")
+        XCTAssertEqual(entries[0].tags, [Jisho.commonTag, "JLPT N5"])
+        XCTAssertEqual(entries[0].senses.map(\.definition), ["spicy; hot", "painful; bitter"])
+        XCTAssertEqual(entries[0].senses.map(\.partOfSpeech), ["I-adjective (keiyoushi)", ""])
+        XCTAssertEqual(
+            entries[0].senses[1].note, "Usually written using kana alone, esp. of feelings, See also 辛い つらい"
+        )
+        XCTAssertEqual(entries[1].tags, [])
+    }
+
+    func testNoMoreThanTheFirstWords() throws {
+        let word = #"{"japanese": [{"word": "語"}], "senses": [{"english_definitions": ["word"], "parts_of_speech": []}]}"#
+        let json = #"{"data": ["# + Array(repeating: word, count: 9).joined(separator: ",") + "]}"
+        XCTAssertEqual(try Jisho.entries(fromAPI: Data(json.utf8)).count, Jisho.entryLimit)
     }
 }
 
