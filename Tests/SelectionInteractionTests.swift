@@ -11,6 +11,7 @@ final class SelectionInteractionTests: XCTestCase {
         var selection: Range<Int>?
         var lookedUp: [String] = []
         var grammar: [String] = []
+        var quoted: [String] = []
     }
 
     struct Host: View {
@@ -33,7 +34,10 @@ final class SelectionInteractionTests: XCTestCase {
                 }
                 .padding(.horizontal, 16)
             }
-            .selectionActions(onLookUp: { model.lookedUp.append($0) }, onGrammar: { model.grammar.append($0) })
+            .selectionActions(
+                onLookUp: { model.lookedUp.append($0) }, onGrammar: { model.grammar.append($0) },
+                onQuote: { model.quoted.append($0) }
+            )
             .foregroundStyle(.white)
             .frame(width: 400, height: 140)
             .background(Color.black)
@@ -102,6 +106,16 @@ final class SelectionInteractionTests: XCTestCase {
         // Between Jisho and Copy.
         click(x: 125, y: 44)
         XCTAssertEqual(model.grammar, ["学校"])
+        XCTAssertTrue(model.lookedUp.isEmpty)
+    }
+
+    func testQuoteButtonQuotesTheSelection() {
+        click(x: 110, y: 82, count: 2)
+        snapshot("quote")
+        // Between Grammar and Copy.
+        click(x: 200, y: 44)
+        XCTAssertEqual(model.quoted, ["学校"])
+        XCTAssertTrue(model.grammar.isEmpty)
         XCTAssertTrue(model.lookedUp.isEmpty)
     }
 

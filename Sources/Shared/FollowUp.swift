@@ -4,6 +4,8 @@ import Foundation
 struct FollowUp: Equatable, Identifiable {
     let id: Int
     let question: String
+    /// Text from the panel the question is about, quoted with Quote.
+    var quote: Quote? = nil
     /// The answer's text as the server wrote it.
     var raw = ""
     var error: String?
@@ -11,6 +13,18 @@ struct FollowUp: Equatable, Identifiable {
     var answer: String {
         FollowUpFormat.visible(raw)
     }
+
+    /// What the LLM is asked: the question, after the quote it is about.
+    var prompt: String {
+        FollowUpFormat.question(question, quoting: quote)
+    }
+}
+
+/// Text selected in the panel and quoted for the next question, with the
+/// sentence it was selected under: an answer may quote any of several.
+struct Quote: Equatable {
+    let text: String
+    let sentence: String
 }
 
 /// What the LLM is told for a follow-up question. Every sentence analyzed so
@@ -30,6 +44,12 @@ enum FollowUpFormat {
     /// sentence it was selected in: there may be several in the thread.
     static func grammarQuestion(about text: String, in sentence: String) -> String {
         "「\(text)」在「\(sentence)」这句话里是什么语法？请说明它的接续、含义和用法。"
+    }
+
+    /// A question as asked, with the text it quotes in front of it.
+    static func question(_ question: String, quoting quote: Quote?) -> String {
+        guard let quote else { return question }
+        return "关于「\(quote.sentence)」这句话的内容里，我引用这一段：\n「\(quote.text)」\n\n\(question)"
     }
 
     /// What the panel showed about a sentence, as the assistant's turn after it.
@@ -65,7 +85,7 @@ enum FollowUpFormat {
                     "role": "assistant", "content": breakdown(chinese: analysis.chinese, words: analysis.words),
                 ])
             case .followUp(let followUp) where !followUp.answer.isEmpty:
-                messages.append(["role": "user", "content": followUp.question])
+                messages.append(["role": "user", "content": followUp.prompt])
                 messages.append(["role": "assistant", "content": followUp.answer])
             default:
                 break

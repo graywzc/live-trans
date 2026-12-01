@@ -35,13 +35,14 @@ struct SelectableText: View {
 }
 
 extension View {
-    /// The Mac's Jisho and Grammar buttons over a selection, which the
+    /// The Mac's Jisho, Grammar and Quote buttons over a selection, which the
     /// phone has no selection to put them over: the view as it is.
     func selectionActions(
         lookUpHelp: @escaping (String) -> String = { _ in "" },
         onLookUp: @escaping (String) -> Void,
         canAskGrammar: Bool = true,
-        onGrammar: ((String) -> Void)? = nil
+        onGrammar: ((String) -> Void)? = nil,
+        onQuote: ((String) -> Void)? = nil
     ) -> some View {
         self
     }

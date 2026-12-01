@@ -66,8 +66,38 @@ struct AnalysisView: View {
 
     private var questionField: some View {
         @Bindable var analyzer = analyzer
+        return VStack(alignment: .leading, spacing: 8) {
+            if let quote = analyzer.quote {
+                HStack(alignment: .top, spacing: 6) {
+                    QuoteView(text: quote.text, fontSize: tableFontSize)
+                    Button {
+                        analyzer.quote = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.gray)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Remove the quote")
+                }
+            }
+            questionRow
+        }
+        .font(.system(size: tableFontSize))
+        .padding(.horizontal)
+        .padding(.vertical, 10)
+        // Quoting is the start of a question: the field is where it goes.
+        .onChange(of: analyzer.quote) { _, quote in
+            if quote != nil { questionIsFocused = true }
+        }
+    }
+
+    private var questionRow: some View {
+        @Bindable var analyzer = analyzer
         return HStack(alignment: .bottom, spacing: 8) {
-            TextField("Ask about the sentences", text: $analyzer.draft, axis: .vertical)
+            TextField(
+                analyzer.quote == nil ? "Ask about the sentences" : "Ask about the quote",
+                text: $analyzer.draft, axis: .vertical
+            )
                 .textFieldStyle(.plain)
                 .lineLimit(1...5)
                 .focused($questionIsFocused)
@@ -81,9 +111,6 @@ struct AnalysisView: View {
             .disabled(!canSend)
             .help("Ask (Return)")
         }
-        .font(.system(size: tableFontSize))
-        .padding(.horizontal)
-        .padding(.vertical, 10)
     }
 
     private var canSend: Bool {
@@ -93,8 +120,9 @@ struct AnalysisView: View {
     /// The question stays in the field if it can't be asked yet.
     private func ask() {
         guard canSend else { return }
-        analyzer.ask(analyzer.draft)
+        analyzer.ask(analyzer.draft, quoting: analyzer.quote)
         analyzer.draft = ""
+        analyzer.quote = nil
         questionIsFocused = true
     }
 }
@@ -147,13 +175,15 @@ struct AnalysisThread: View {
                 // the LLM's and stays here: what is selected in an
                 // explanation is as often a form or a term as a word, and
                 // jisho.org has the captions. Grammar asks about it as a
-                // question, so it can be asked about further. Both are
-                // about the sentence the selection is under.
+                // question, so it can be asked about further; Quote puts it
+                // over the question field, for a question of one's own.
+                // All are about the sentence the selection is under.
                 .selectionActions(
                     lookUpHelp: { "Look up \($0) with the LLM" },
                     onLookUp: { analyzer.lookUp($0, under: item.id) },
                     canAskGrammar: analyzer.canAsk,
-                    onGrammar: { analyzer.askAboutGrammar($0, under: item.id) }
+                    onGrammar: { analyzer.askAboutGrammar($0, under: item.id) },
+                    onQuote: { analyzer.quote($0, under: item.id) }
                 )
                 .frame(
                     minHeight: item.id == analyzer.thread.last?.id ? lastItemMinHeight : nil,
@@ -272,6 +302,9 @@ private struct FollowUpView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let quote = followUp.quote {
+                QuoteView(text: quote.text, fontSize: fontSize)
+            }
             SelectableText(followUp.question, size: fontSize, color: Palette.orange)
             if !followUp.answer.isEmpty {
                 SelectableText(Self.rendered(followUp.answer), size: fontSize, lineSpacing: 3)
@@ -302,5 +335,22 @@ private struct FollowUpView: View {
         // Inline-only parsing leaves a list's markers as typed.
         let bulleted = answer.replacing(/(?m)^(\s*)[*-] +/) { "\($0.1)•  " }
         return (try? AttributedString(markdown: bulleted, options: options)) ?? AttributedString(answer)
+    }
+}
+
+/// Quoted text, as a question shows what it is about: set off by a bar.
+private struct QuoteView: View {
+    let text: String
+    let fontSize: CGFloat
+
+    var body: some View {
+        HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(.gray.opacity(0.7))
+                .frame(width: 3)
+            SelectableText(text, size: fontSize * 0.9, color: Palette.secondary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
