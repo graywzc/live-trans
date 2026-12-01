@@ -125,11 +125,8 @@ enum LookupFormat {
 
     /// The sentence goes along so that the entry can say which meaning is
     /// the one in it, and read 辛い the way the sentence does.
-    static func messages(lookingUp text: String, in sentence: String) -> [[String: String]] {
-        [
-            ["role": "system", "content": instructions],
-            ["role": "user", "content": "句子：\(sentence)\n选中的文字：\(text)"],
-        ]
+    static func messages(lookingUp text: String, in sentence: String) -> [ChatMessage] {
+        [.system(instructions), .user("句子：\(sentence)\n选中的文字：\(text)")]
     }
 
     /// Anything that is not one of the three kinds of line is dropped.

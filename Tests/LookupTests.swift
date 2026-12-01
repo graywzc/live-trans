@@ -67,7 +67,7 @@ final class LookupTests: XCTestCase {
 
     func testTheRequestCarriesTheSentence() {
         let messages = LookupFormat.messages(lookingUp: "辛い", in: "このラーメンは辛い。")
-        XCTAssertEqual(messages.map { $0["role"] }, ["system", "user"])
-        XCTAssertEqual(messages[1]["content"], "句子：このラーメンは辛い。\n选中的文字：辛い")
+        XCTAssertEqual(messages.map { $0.role }, ["system", "user"])
+        XCTAssertEqual(messages[1].content, "句子：このラーメンは辛い。\n选中的文字：辛い")
     }
 }

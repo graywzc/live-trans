@@ -101,26 +101,49 @@ final class SentenceAnalysisTests: XCTestCase {
         ]
         let messages = FollowUpFormat.messages(asking: "那が呢？", after: thread)
         XCTAssertEqual(
-            messages.map { $0["role"] }, ["system", "user", "assistant", "user", "assistant", "user", "assistant", "user"]
+            messages.map { $0.role }, ["system", "user", "assistant", "user", "assistant", "user", "assistant", "user"]
         )
-        XCTAssertEqual(messages[0]["content"], FollowUpFormat.instructions)
-        XCTAssertEqual(messages[1]["content"], "句子：\(sentence)")
-        let breakdown = try XCTUnwrap(messages[2]["content"])
+        XCTAssertEqual(messages[0].content, FollowUpFormat.instructions)
+        XCTAssertEqual(messages[1].content, "句子：\(sentence)")
+        let breakdown = messages[2].content
         XCTAssertTrue(breakdown.hasPrefix("翻译：昨天没能吃。"))
         XCTAssertTrue(breakdown.contains("食べられなかった｜たべられなかった｜食べる｜动词｜食べる → 可能形 → 否定 → 过去｜没能吃"))
         XCTAssertTrue(breakdown.contains("昨日｜きのう｜昨日｜名词｜—｜昨天"))
         XCTAssertFalse(breakdown.contains("。｜"))
-        XCTAssertEqual(messages[3]["content"], "为什么用は？")
-        XCTAssertEqual(messages[4]["content"], "表示**对比**。")
-        XCTAssertEqual(messages[5]["content"], "句子：次")
-        XCTAssertEqual(messages[6]["content"], "翻译：下一个")
-        XCTAssertEqual(messages[7]["content"], "那が呢？")
+        XCTAssertEqual(messages[3].content, "为什么用は？")
+        XCTAssertEqual(messages[4].content, "表示**对比**。")
+        XCTAssertEqual(messages[5].content, "句子：次")
+        XCTAssertEqual(messages[6].content, "翻译：下一个")
+        XCTAssertEqual(messages[7].content, "那が呢？")
 
         let client = AnalysisClient(baseURL: URL(string: "http://gpu:8020/v1")!, model: "qwen")
         let body = try XCTUnwrap(
             JSONSerialization.jsonObject(with: XCTUnwrap(client.request(messages: messages).httpBody)) as? [String: Any]
         )
-        XCTAssertEqual(body["messages"] as? [[String: String]], messages)
+        XCTAssertEqual(body["messages"] as? [[String: String]], messages.map { ["role": $0.role, "content": $0.content] })
+    }
+
+    func testPicturesGoAsContentPartsWithTheirQuestion() throws {
+        let picture = PastedImage(jpeg: Data([0xFF, 0xD8, 0xFF]), width: 1, height: 1)
+        let thread: [SentenceAnalyzer.ThreadItem] = [
+            .followUp(FollowUp(id: 0, question: "", images: [picture], raw: "写着「禁止」。")),
+        ]
+        let messages = FollowUpFormat.messages(asking: "读音呢？", images: [picture, picture], after: thread)
+        XCTAssertEqual(messages.map(\.role), ["system", "user", "assistant", "user"])
+        XCTAssertEqual(messages[1].content, FollowUpFormat.pictureQuestion)
+        XCTAssertEqual(messages[1].images, [picture])
+        XCTAssertEqual(messages[3].content, "读音呢？")
+
+        let client = AnalysisClient(baseURL: URL(string: "http://gpu:8020/v1")!, model: "qwen")
+        let body = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: XCTUnwrap(client.request(messages: messages).httpBody)) as? [String: Any]
+        )
+        let sent = try XCTUnwrap(body["messages"] as? [[String: Any]])
+        XCTAssertEqual(sent[2]["content"] as? String, "写着「禁止」。")
+        let parts = try XCTUnwrap(sent[3]["content"] as? [[String: Any]])
+        XCTAssertEqual(parts.map { $0["type"] as? String }, ["image_url", "image_url", "text"])
+        XCTAssertEqual((parts[0]["image_url"] as? [String: String])?["url"], "data:image/jpeg;base64,/9j/")
+        XCTAssertEqual(parts[2]["text"] as? String, "读音呢？")
     }
 
     func testThinkingIsNotPartOfAnAnswer() {
@@ -185,7 +208,8 @@ final class FollowUpTests: XCTestCase {
     }
 
     func testQuestionsAreAnsweredInTurnAndGoWithTheSentence() async throws {
-        analyzer.ask("还没有句子")
+        analyzer.ask("   ")
+        analyzer.ask("", images: [])
         XCTAssertTrue(analyzer.followUps.isEmpty)
 
         try await analyze("最初", id: 1)
@@ -219,9 +243,6 @@ final class FollowUpTests: XCTestCase {
     }
 
     func testGrammarIsAskedAsAQuestionAboutTheSelection() async throws {
-        analyzer.askAboutGrammar("食べて")
-        XCTAssertTrue(analyzer.followUps.isEmpty)
-
         try await analyze("最初", id: 1)
         ScriptedServer.answers = ["て形"]
         analyzer.askAboutGrammar(" 食べて\n")
@@ -243,8 +264,9 @@ final class FollowUpTests: XCTestCase {
     }
 
     func testAQuotedQuestionCarriesTheQuoteAndKeepsItOnRetry() async throws {
+        // With no sentence yet, about none.
         analyzer.quote("食べて")
-        XCTAssertNil(analyzer.quote)
+        XCTAssertEqual(analyzer.quote, Quote(text: "食べて", sentence: nil))
 
         try await analyze("最初", id: 1)
         try await analyze("次", id: 2)
@@ -303,6 +325,33 @@ final class FollowUpTests: XCTestCase {
                 .write(to: URL(fileURLWithPath: "\(dir)/quote-panel.png"))
         }
         XCTAssertEqual(analyzer.quote?.text, "表示连接")
+    }
+
+    func testAPictureCanBeAskedAboutBeforeAnySentence() async throws {
+        let picture = PastedImage(jpeg: Data([0xFF, 0xD8, 0xFF]), width: 1, height: 1)
+        ScriptedServer.answers = ["写着「禁止」。"]
+        analyzer.ask("", images: [picture])
+        XCTAssertEqual(analyzer.thread.count, 1)
+        try await settle()
+        XCTAssertEqual(analyzer.followUps.map(\.answer), ["写着「禁止」。"])
+        XCTAssertEqual(analyzer.followUps.first?.images, [picture])
+        XCTAssertEqual(analyzer.followUps.first?.question, "")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: ScriptedServer.requests[0]) as? [String: Any])
+        let last = try XCTUnwrap((body["messages"] as? [[String: Any]])?.last)
+        XCTAssertEqual((last["content"] as? [[String: Any]])?.map { $0["type"] as? String }, ["image_url", "text"])
+
+        // With no sentence in the thread, a selection in the answer is its own.
+        analyzer.lookUpOnJisho("禁止", under: 0)
+        try await settle()
+        XCTAssertEqual(analyzer.lookups.first?.sentence, "禁止")
+        analyzer.quote("禁止", under: 0)
+        XCTAssertEqual(analyzer.quote, Quote(text: "禁止", sentence: nil))
+        XCTAssertTrue(FollowUpFormat.question("?", quoting: analyzer.quote).hasPrefix("我引用这一段"))
+        analyzer.quote = nil
+        ScriptedServer.answers = ["名词"]
+        analyzer.askAboutGrammar("禁止", under: 0)
+        try await settle()
+        XCTAssertEqual(analyzer.followUps.last?.question, FollowUpFormat.grammarQuestion(about: "禁止", in: nil))
     }
 
     func testAFailedQuestionCanBeAskedAgain() async throws {
@@ -402,9 +451,6 @@ extension FollowUpTests {
     }
 
     func testJishoLookupsGoIntoTheThreadAndAlongWithLaterQuestions() async throws {
-        analyzer.lookUpOnJisho("还没有句子")
-        XCTAssertTrue(analyzer.lookups.isEmpty)
-
         try await analyze("最初", id: 1)
         JishoStub.results = ["最初": [Self.jishoEntry("最初")]]
         analyzer.lookUpOnJisho(" 最初\n")
