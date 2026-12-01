@@ -21,14 +21,30 @@ struct AnalysisView: View {
     private var tableFontSize: CGFloat { max(fontSize * 0.7, 13) }
 
     var body: some View {
-        if analyzer.analyses.isEmpty {
-            ContentUnavailableView(
-                "Sentence analysis", systemImage: Self.symbol,
-                description: Text("Point at a caption and click the button at its end to have the sentence explained.")
-            )
-        } else {
+        if !analyzer.thread.isEmpty {
             analysis
+        } else if ImagePaste.isSupported {
+            // A picture can be asked about before any sentence.
+            VStack(spacing: 0) {
+                empty
+                Divider()
+                questionField
+            }
+            .foregroundStyle(Palette.text)
+        } else {
+            empty
         }
+    }
+
+    private var empty: some View {
+        ContentUnavailableView(
+            "Sentence analysis", systemImage: Self.symbol,
+            description: Text(
+                ImagePaste.isSupported
+                    ? "Point at a caption and click the button at its end to have the sentence explained, or paste a picture below to ask about it."
+                    : "Point at a caption and click the button at its end to have the sentence explained."
+            )
+        )
     }
 
     private var analysis: some View {
@@ -80,6 +96,9 @@ struct AnalysisView: View {
                     .help("Remove the quote")
                 }
             }
+            if !analyzer.draftImages.isEmpty {
+                draftImages
+            }
             questionRow
         }
         .font(.system(size: tableFontSize))
@@ -89,13 +108,42 @@ struct AnalysisView: View {
         .onChange(of: analyzer.quote) { _, quote in
             if quote != nil { questionIsFocused = true }
         }
+        .imagePaste(isFocused: questionIsFocused) { images in
+            analyzer.draftImages += images
+            questionIsFocused = true
+        }
+    }
+
+    /// The pictures pasted, to go with the question, each with a way out.
+    private var draftImages: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(analyzer.draftImages) { image in
+                    ImageThumbnail(image: image)
+                        .overlay(alignment: .topTrailing) {
+                            Button {
+                                analyzer.draftImages.removeAll { $0.id == image.id }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .symbolRenderingMode(.palette)
+                                    .foregroundStyle(.white, .black.opacity(0.7))
+                            }
+                            .buttonStyle(.plain)
+                            .help("Remove the picture")
+                            .padding(3)
+                        }
+                }
+            }
+        }
+        .scrollIndicators(.never)
     }
 
     private var questionRow: some View {
         @Bindable var analyzer = analyzer
         return HStack(alignment: .bottom, spacing: 8) {
             TextField(
-                analyzer.quote == nil ? "Ask about the sentences" : "Ask about the quote",
+                analyzer.quote != nil ? "Ask about the quote"
+                    : ImagePaste.isSupported ? "Ask, or paste a picture" : "Ask about the sentences",
                 text: $analyzer.draft, axis: .vertical
             )
                 .textFieldStyle(.plain)
@@ -114,15 +162,17 @@ struct AnalysisView: View {
     }
 
     private var canSend: Bool {
-        analyzer.canAsk && !analyzer.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        analyzer.canAsk
+            && (!analyzer.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !analyzer.draftImages.isEmpty)
     }
 
     /// The question stays in the field if it can't be asked yet.
     private func ask() {
         guard canSend else { return }
-        analyzer.ask(analyzer.draft, quoting: analyzer.quote)
+        analyzer.ask(analyzer.draft, quoting: analyzer.quote, images: analyzer.draftImages)
         analyzer.draft = ""
         analyzer.quote = nil
+        analyzer.draftImages = []
         questionIsFocused = true
     }
 }
@@ -306,7 +356,14 @@ private struct FollowUpView: View {
             if let quote = followUp.quote {
                 QuoteView(text: quote.text, fontSize: fontSize)
             }
-            SelectableText(followUp.question, size: fontSize, color: Palette.orange)
+            if !followUp.images.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(followUp.images) { ImageThumbnail(image: $0, height: 72) }
+                }
+            }
+            if !followUp.question.isEmpty {
+                SelectableText(followUp.question, size: fontSize, color: Palette.orange)
+            }
             if !followUp.answer.isEmpty {
                 SelectableText(Self.rendered(followUp.answer), size: fontSize, lineSpacing: 3)
             } else if followUp.error == nil, isLast, analyzer.isAnswering {
@@ -353,5 +410,41 @@ private struct QuoteView: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A pasted picture, small; a click shows it larger.
+struct ImageThumbnail: View {
+    let image: PastedImage
+    var height: CGFloat = 56
+
+    @State private var isEnlarged = false
+
+    var body: some View {
+        if let picture = Image(pasted: image) {
+            let small = size(fitting: CGSize(width: height * 3, height: height))
+            picture
+                .resizable()
+                .frame(width: small.width, height: small.height)
+                .clipShape(RoundedRectangle(cornerRadius: 4))
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(.gray.opacity(0.5)))
+                .contentShape(Rectangle())
+                .onTapGesture { isEnlarged = true }
+                .help("Click to enlarge")
+                .popover(isPresented: $isEnlarged) {
+                    let large = size(fitting: CGSize(width: 900, height: 650))
+                    picture
+                        .resizable()
+                        .frame(width: large.width, height: large.height)
+                        .padding(8)
+                }
+        }
+    }
+
+    /// The picture's shape, no larger than it is nor than `box`.
+    private func size(fitting box: CGSize) -> CGSize {
+        let width = CGFloat(max(image.width, 1)), height = CGFloat(max(image.height, 1))
+        let scale = min(1, box.width / width, box.height / height)
+        return CGSize(width: width * scale, height: height * scale)
     }
 }

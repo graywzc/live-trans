@@ -1,6 +1,42 @@
 import Foundation
 import Observation
 
+/// One turn of a chat request. A turn with pictures sends them as OpenAI's
+/// content parts, the pictures before the text; one without, as plain text,
+/// which every server takes.
+struct ChatMessage: Equatable {
+    let role: String
+    let content: String
+    var images: [PastedImage] = []
+
+    static func system(_ content: String) -> ChatMessage { ChatMessage(role: "system", content: content) }
+    static func user(_ content: String, images: [PastedImage] = []) -> ChatMessage {
+        ChatMessage(role: "user", content: content, images: images)
+    }
+    static func assistant(_ content: String) -> ChatMessage { ChatMessage(role: "assistant", content: content) }
+
+    var json: [String: Any] {
+        guard !images.isEmpty else { return ["role": role, "content": content] }
+        var parts: [[String: Any]] = images.map {
+            ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\($0.jpeg.base64EncodedString())"]]
+        }
+        if !content.isEmpty {
+            parts.append(["type": "text", "text": content])
+        }
+        return ["role": role, "content": parts]
+    }
+}
+
+/// A picture pasted into the question field, as the JPEG it is sent as,
+/// with its size in pixels. Like the rest of the thread, it is only ever in
+/// memory.
+struct PastedImage: Equatable, Identifiable {
+    let id = UUID()
+    let jpeg: Data
+    let width: Int
+    let height: Int
+}
+
 /// An OpenAI-compatible chat endpoint (vLLM, llama.cpp, ollama's /v1), called
 /// directly from the app.
 ///
@@ -29,13 +65,10 @@ struct AnalysisClient {
     var session = URLSession(configuration: .ephemeral)
 
     func request(for sentence: String) -> URLRequest {
-        request(messages: [
-            ["role": "system", "content": AnalysisFormat.instructions],
-            ["role": "user", "content": sentence],
-        ])
+        request(messages: [.system(AnalysisFormat.instructions), .user(sentence)])
     }
 
-    func request(messages: [[String: String]]) -> URLRequest {
+    func request(messages: [ChatMessage]) -> URLRequest {
         var request = URLRequest(url: baseURL.appending(path: "chat/completions"))
         request.httpMethod = "POST"
         request.timeoutInterval = 120
@@ -47,7 +80,7 @@ struct AnalysisClient {
             // A thinking model would reason for a minute before the first row.
             // vLLM reads this; servers that don't know the field ignore it.
             "chat_template_kwargs": ["enable_thinking": false],
-            "messages": messages,
+            "messages": messages.map(\.json),
         ]
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         return request
@@ -67,7 +100,7 @@ struct AnalysisClient {
     }
 
     /// The answer to a follow-up question, in the pieces it is generated in.
-    func answer(_ messages: [[String: String]]) -> AsyncThrowingStream<String, Error> {
+    func answer(_ messages: [ChatMessage]) -> AsyncThrowingStream<String, Error> {
         stream(request(messages: messages)) { [$0] } atEnd: { [] }
     }
 
@@ -126,6 +159,8 @@ final class SentenceAnalyzer {
     var draft = ""
     /// What the question being typed is about, quoted from the panel.
     var quote: Quote?
+    /// Pictures pasted into the question field, to go with the question.
+    var draftImages: [PastedImage] = []
 
     struct Reveal: Equatable {
         let id: Int
@@ -133,11 +168,11 @@ final class SentenceAnalyzer {
         let serial: Int
     }
 
-    /// A question needs an analysis to be about, and waits its turn: for the
-    /// answer before it, and for a sentence being analyzed, which it may be
-    /// about.
+    /// A question waits its turn: for the answer before it, and for a
+    /// sentence being analyzed, which it may be about. It needs no sentence
+    /// before it: it may be about a pasted picture.
     var canAsk: Bool {
-        analyzing == nil && !isAnswering && analyses.contains { $0.phase == .done }
+        analyzing == nil && !isAnswering
     }
 
     /// Everything in the panel, in the order it was asked for.
@@ -269,13 +304,15 @@ final class SentenceAnalyzer {
         change(&analyses[index])
     }
 
-    /// Ask about the sentences. The request carries the thread as it stands:
-    /// every analysis, and the earlier questions with their answers.
-    func ask(_ question: String, quoting quote: Quote? = nil) {
+    /// Ask about the sentences, or about pictures pasted in, with or without
+    /// words. The request carries the thread as it stands: every analysis,
+    /// and the earlier questions, their quotes and pictures included, with
+    /// their answers.
+    func ask(_ question: String, quoting quote: Quote? = nil, images: [PastedImage] = []) {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard canAsk, !question.isEmpty else { return }
-        let followUp = FollowUp(id: nextID, question: question, quote: quote)
-        let messages = FollowUpFormat.messages(asking: followUp.prompt, after: thread)
+        guard canAsk, !question.isEmpty || !images.isEmpty else { return }
+        let followUp = FollowUp(id: nextID, question: question, quote: quote, images: images)
+        let messages = FollowUpFormat.messages(asking: followUp.prompt, images: images, after: thread)
         let index = followUps.count
         followUps.append(followUp)
         reveal(nextID)
@@ -309,36 +346,39 @@ final class SentenceAnalyzer {
     /// is there to ask further about.
     func askAboutGrammar(_ text: String, under itemID: Int? = nil) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, let sentence = sentence(under: itemID) else { return }
-        ask(FollowUpFormat.grammarQuestion(about: text, in: sentence))
+        guard !text.isEmpty else { return }
+        ask(FollowUpFormat.grammarQuestion(about: text, in: sentence(under: itemID)))
     }
 
     /// Quote text selected in the panel for the next question, which is
     /// about it as said under the sentence (see `lookUp`). It takes the
-    /// place of the quote before.
+    /// place of the quote before. With no sentence in the thread, only
+    /// questions about pictures, it is about none.
     func quote(_ text: String, under itemID: Int? = nil) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, let sentence = sentence(under: itemID) else { return }
-        quote = Quote(text: text, sentence: sentence)
+        guard !text.isEmpty else { return }
+        quote = Quote(text: text, sentence: sentence(under: itemID))
     }
 
     /// Ask the last question again, after it failed.
     func retryFollowUp() {
         guard !isAnswering, let last = followUps.last, last.error != nil else { return }
         followUps.removeLast()
-        ask(last.question, quoting: last.quote)
+        ask(last.question, quoting: last.quote, images: last.images)
     }
 
     /// Look up text selected in the panel on jisho.org: a word, a
     /// conjugated form, a phrase. jisho.org gets the text alone; the sentence
     /// it was in, or was under (that of the analysis at or before `itemID`,
     /// the newest without one), is kept with the entries, which go at the end
-    /// of the thread and, being a dictionary's, along with later questions.
-    /// One lookup at a time; the one before keeps what it has.
+    /// of the thread and, being a dictionary's, along with later questions;
+    /// with no sentence in the thread, only questions about pictures, the
+    /// selection is its own. One lookup at a time; the one before keeps what
+    /// it has.
     func lookUpOnJisho(_ text: String, under itemID: Int? = nil) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, let sentence = sentence(under: itemID) else { return }
-        lookUpOnJisho(text, in: sentence)
+        guard !text.isEmpty else { return }
+        lookUpOnJisho(text, in: sentence(under: itemID) ?? text)
     }
 
     private func lookUpOnJisho(_ text: String, in sentence: String) {

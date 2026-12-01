@@ -30,3 +30,21 @@ struct SettingsButton: View {
         EmptyView()
     }
 }
+
+extension Image {
+    init?(pasted: PastedImage) {
+        guard let image = UIImage(data: pasted.jpeg) else { return nil }
+        self.init(uiImage: image)
+    }
+}
+
+/// Pasting pictures is the Mac's for now.
+enum ImagePaste {
+    static let isSupported = false
+}
+
+extension View {
+    func imagePaste(isFocused: Bool, onPaste: @escaping ([PastedImage]) -> Void) -> some View {
+        self
+    }
+}
