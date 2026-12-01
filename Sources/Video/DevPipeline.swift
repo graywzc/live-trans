@@ -1146,8 +1146,10 @@ final class DevPipeline {
     }
 
     /// `text` is the caption's from now on, in place of every recognizer's,
-    /// translated by the host; blank, the pick is taken back.
+    /// translated and kept by the host; blank, the pick is taken back.
+    /// Incognito has no typing: it keeps nothing.
     func type(_ text: String, for caption: Caption) {
+        guard pickBook != nil else { return }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         pick(text.isEmpty ? nil : .typed(text), for: caption)
     }
@@ -1160,20 +1162,6 @@ final class DevPipeline {
             pickBook.pick(pick, at: place)
         } else if !keeps() {
             picks[place] = pick
-            if let text = pick?.typedText { translate(text, at: place) }
-        }
-    }
-
-    /// Incognito's typed text, translated by the host and kept nowhere but
-    /// in memory, as long as it is still the caption's.
-    private func translate(_ text: String, at place: Int) {
-        let translator = TypedTranslator.over(
-            host: engine.client?.baseURL ?? engine.heldClient?.baseURL, language: AppSettings.serverConfig.target.rawValue
-        )
-        guard let translator else { return }
-        Task {
-            guard let english = await translator.translate(text), picks[place] == .typed(text) else { return }
-            picks[place] = .typed(text, english: english)
         }
     }
 

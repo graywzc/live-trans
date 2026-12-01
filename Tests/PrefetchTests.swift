@@ -181,30 +181,19 @@ final class PrefetchTests: XCTestCase {
         XCTAssertNil(dev.pickedVersion(for: second), "cleared with the captions")
     }
 
-    /// Text typed in Incognito is the caption's in memory, as a pick is.
+    /// Incognito keeps nothing, so there is no typing there: text typed
+    /// anyway leaves the caption as it was heard.
     @MainActor
-    func testTypedTextInIncognitoIsPickedAndGoesWithTheCaptions() throws {
+    func testTypingInIncognitoChangesNothing() {
         let dev = DevPipeline(engine: CaptionEngine(), video: ChromeVideo())
         dev.keeps = { false }
         let first = caption(1, 1, 2)
+        dev.type("雨が降ってきた", for: first)
         XCTAssertNil(dev.typed(for: first))
-        dev.type("  雨が降ってきた \n", for: first)
-        XCTAssertEqual(dev.pickedVersion(for: first), Pick.typedName)
-        let typed = try XCTUnwrap(dev.typed(for: first))
-        XCTAssertEqual(typed.japanese, "雨が降ってきた")
-        XCTAssertEqual(typed.ruby.map(\.base).joined(), "雨が降ってきた")
-        XCTAssertEqual(typed.english, "", "no host to translate it")
-        XCTAssertEqual(typed.moment, first.moment)
-        XCTAssertLessThan(typed.id, 0, "analysed apart from the caption")
-
+        XCTAssertNil(dev.pickedVersion(for: first))
         dev.pick("nemo", for: first)
-        XCTAssertNil(dev.typed(for: first), "a pick takes its place")
         dev.type("晴れた", for: first)
-        dev.type(" ", for: first)
-        XCTAssertNil(dev.pickedVersion(for: first), "typed blank, it is dropped")
-        dev.type("晴れた", for: first)
-        dev.captionsCleared()
-        XCTAssertNil(dev.typed(for: first))
+        XCTAssertEqual(dev.pickedVersion(for: first), "nemo", "the pick stays")
     }
 
     /// Another tab, or another page in the job's tab, is another video,

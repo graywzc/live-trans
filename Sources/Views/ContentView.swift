@@ -127,7 +127,8 @@ struct ContentView: View {
                 picked: dev.pickedVersion(for: caption),
                 onPick: { dev.pick($0, for: caption) },
                 typed: dev.typed(for: caption),
-                onType: caption.moment == nil ? nil : { dev.type($0, for: caption) }
+                // Typed text is kept on the host; Incognito keeps nothing.
+                onType: !panel.isDev || caption.moment == nil ? nil : { dev.type($0, for: caption) }
             )
         }
         .selectionActions(onLookUp: lookUp)
