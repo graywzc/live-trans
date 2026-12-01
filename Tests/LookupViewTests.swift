@@ -20,7 +20,19 @@ final class LookupViewTests: XCTestCase {
         var parser = LookupStreamParser()
         (parser.consume(content: Self.answer) + parser.finish()).forEach { lookup.apply($0) }
         XCTAssertEqual(lookup.entries.count, 2)
+        try check(lookup, minimumTexts: 10, snapshot: "lookup-entry")
+    }
 
+    func testJishosEntryLaysOutAtThePanelsMinimumWidth() throws {
+        let sense = #"{"english_definitions": ["painful; heart-breaking", "tough", "bitter"], "parts_of_speech": ["I-adjective (keiyoushi)"], "tags": [], "info": ["esp. of feelings"], "see_also": ["辛い からい"]}"#
+        let json = #"{"data": [{"is_common": true, "jlpt": ["jlpt-n3"], "japanese": [{"word": "辛い", "reading": "つらい"}], "senses": ["# + sense + "," + sense + "]}]}"
+        let lookup = Lookup(
+            id: 0, text: "辛かった", source: .jisho, entries: try Jisho.entries(fromAPI: Data(json.utf8))
+        )
+        try check(lookup, minimumTexts: 6, snapshot: "lookup-jisho")
+    }
+
+    private func check(_ lookup: Lookup, minimumTexts: Int, snapshot: String) throws {
         let width = SidePanelView.minWidth
         let view = LookupView(lookup: lookup, fontSize: 15, isLoading: false)
             .padding()
@@ -43,9 +55,9 @@ final class LookupViewTests: XCTestCase {
         // Waited for: the hosting view may not have built them all yet.
         let texts = TestScreen.wait { () -> [NSTextView]? in
             let texts = textViews(in: hosting)
-            return texts.count > 10 ? texts : nil
+            return texts.count > minimumTexts ? texts : nil
         } ?? []
-        XCTAssertGreaterThan(texts.count, 10)
+        XCTAssertGreaterThan(texts.count, minimumTexts)
         for text in texts {
             let used = try XCTUnwrap(text.layoutManager).usedRect(for: try XCTUnwrap(text.textContainer))
             XCTAssertLessThanOrEqual(used.height, text.frame.height + 1, text.string)
@@ -56,7 +68,7 @@ final class LookupViewTests: XCTestCase {
            let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
             hosting.cacheDisplay(in: hosting.bounds, to: rep)
             try rep.representation(using: .png, properties: [:])?
-                .write(to: URL(fileURLWithPath: "\(dir)/lookup-entry.png"))
+                .write(to: URL(fileURLWithPath: "\(dir)/\(snapshot).png"))
         }
     }
 }

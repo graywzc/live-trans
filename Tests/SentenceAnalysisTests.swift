@@ -158,7 +158,8 @@ final class FollowUpTests: XCTestCase {
         configuration.protocolClasses = [ScriptedServer.self]
         var client = AnalysisClient(baseURL: URL(string: "http://gpu:8020/v1")!, model: "qwen")
         client.session = URLSession(configuration: configuration)
-        analyzer = SentenceAnalyzer { client }
+        analyzer = SentenceAnalyzer(makeClient: { client }, searchJisho: { try JishoStub.search($0) })
+        JishoStub.reset()
         ScriptedServer.requests = []
         ScriptedServer.answers = []
         ScriptedServer.analyses = []
@@ -393,50 +394,115 @@ extension FollowUpTests {
     private static let entry = #"{"head": "最初", "r": "さいしょ", "tags": []}"# + "\n"
         + #"{"pos": "名词", "def": "最初；起初", "here": true}"#
 
-    func testLookupsGoIntoTheThreadWithTheQuestions() async throws {
-        analyzer.lookUp("还没有句子")
+    private static func jishoEntry(_ headword: String) -> DictionaryEntry {
+        DictionaryEntry(
+            id: 0, headword: headword, reading: "さいしょ", tags: [Jisho.commonTag, "JLPT N4"],
+            senses: [Sense(id: 0, partOfSpeech: "Noun, Adverbial noun", definition: "beginning; outset")]
+        )
+    }
+
+    func testJishoLookupsGoIntoTheThreadAndAlongWithLaterQuestions() async throws {
+        analyzer.lookUpOnJisho("还没有句子")
         XCTAssertTrue(analyzer.lookups.isEmpty)
 
         try await analyze("最初", id: 1)
-        ScriptedServer.entries = [Self.entry, #"{"grammar": "名词", "explain": "…"}"#]
-        ScriptedServer.answers = ["回答"]
-        analyzer.lookUp(" 最初\n")
+        JishoStub.results = ["最初": [Self.jishoEntry("最初")]]
+        analyzer.lookUpOnJisho(" 最初\n")
         XCTAssertEqual(analyzer.lookingUp, 1)
-        // Neither waits for the other.
-        XCTAssertTrue(analyzer.canAsk)
+        try await settle()
+        XCTAssertEqual(JishoStub.searched, ["最初"])
+        XCTAssertEqual(analyzer.lookups.map(\.source), [.jisho])
+        XCTAssertEqual(analyzer.lookups[0].entries.map(\.headword), ["最初"])
+        XCTAssertEqual(analyzer.lookups[0].sentence, "最初")
+        // Nothing of it went to the LLM.
+        XCTAssertEqual(ScriptedServer.requests.count, 1)
+
+        ScriptedServer.answers = ["回答一", "回答二"]
+        analyzer.ask("问题一")
+        try await settle()
+        analyzer.ask("问题二")
+        try await settle()
+        XCTAssertEqual(analyzer.thread.map(\.id), [0, 1, 2, 3])
+
+        // jisho.org's entry goes ahead of the question after it, in its
+        // place in the thread, and with it again in the next request.
+        let reference = try XCTUnwrap(analyzer.lookups[0].reference)
+        XCTAssertTrue(reference.contains("「最初」"))
+        XCTAssertTrue(reference.contains("最初【さいしょ】（Common word, JLPT N4）"))
+        XCTAssertTrue(reference.contains("1. [Noun, Adverbial noun] beginning; outset"))
+        XCTAssertEqual(try contents(ofRequest: 1).last, reference + "\n\n问题一")
+        let second = try contents(ofRequest: 2)
+        XCTAssertEqual(second.dropFirst(), ["句子：最初", second[2], reference + "\n\n问题一", "回答一", "问题二"])
+        XCTAssertTrue(second[0].contains("jisho.org"))
+    }
+
+    func testAJishoLookupGoesWithTheSentenceItIsUnder() async throws {
+        try await analyze("最初", id: 1)
+        try await analyze("次", id: 2)
+        // The two sentences are items 0 and 1.
+        analyzer.lookUpOnJisho("甲", under: 0)
+        try await settle()
+        analyzer.lookUpOnJisho("乙", under: 5)
+        try await settle()
+        analyzer.lookUpOnJisho("丙")
+        try await settle()
+        XCTAssertEqual(analyzer.lookups.map(\.sentence), ["最初", "次", "次"])
+        XCTAssertEqual(JishoStub.searched, ["甲", "乙", "丙"])
+    }
+
+    func testWhatJishoDoesNotHaveStaysOutOfTheQuestions() async throws {
+        try await analyze("最初", id: 1)
+        analyzer.lookUpOnJisho("无")
+        try await settle()
+        XCTAssertTrue(analyzer.lookups[0].isEmpty)
+        XCTAssertNil(analyzer.lookups[0].error)
+        XCTAssertNil(analyzer.lookups[0].reference)
+        ScriptedServer.answers = ["回答"]
         analyzer.ask("问题")
         try await settle()
-        analyzer.lookUp("名词")
-        try await settle()
+        XCTAssertEqual(try contents(ofRequest: 1).last, "问题")
+    }
 
-        XCTAssertEqual(analyzer.thread.map(\.id), [0, 1, 2, 3])
-        XCTAssertEqual(analyzer.lookups.map(\.text), ["最初", "名词"])
+    func testAFailedJishoLookupCanBeRetried() async throws {
+        try await analyze("最初", id: 1)
+        JishoStub.failing = true
+        analyzer.lookUpOnJisho("最初")
+        try await settle()
+        XCTAssertNotNil(analyzer.lookups.first?.error)
+
+        JishoStub.failing = false
+        JishoStub.results = ["最初": [Self.jishoEntry("最初")]]
+        analyzer.retryLookup(1)
+        try await settle()
+        XCTAssertEqual(analyzer.lookups.count, 1)
+        XCTAssertEqual(analyzer.lookups[0].source, .jisho)
+        XCTAssertNil(analyzer.lookups[0].error)
+        XCTAssertEqual(analyzer.lookups[0].entries.map(\.headword), ["最初"])
+    }
+
+    /// The phone's word menu: the LLM writes the entry, which stays out of
+    /// the questions.
+    func testTheLLMsEntryGoesWithItsSentenceAndNotWithQuestions() async throws {
+        try await analyze("最初", id: 1)
+        ScriptedServer.entries = [Self.entry + "\n" + #"{"grammar": "名词", "explain": "…"}"#]
+        analyzer.lookUp("最初", in: "最初の日")
+        try await settle()
+        XCTAssertEqual(analyzer.lookups[0].source, .llm)
         XCTAssertEqual(analyzer.lookups[0].entries.first?.senses.map(\.definition), ["最初；起初"])
-        XCTAssertEqual(analyzer.lookups[1].grammar.map(\.form), ["名词"])
-        XCTAssertEqual(analyzer.followUps.map(\.answer), ["回答"])
-        XCTAssertNil(analyzer.lookingUp)
+        XCTAssertEqual(analyzer.lookups[0].grammar.map(\.form), ["名词"])
+        XCTAssertEqual(try contents(ofRequest: 1), [LookupFormat.instructions, "句子：最初の日\n选中的文字：最初"])
+        XCTAssertNil(analyzer.lookups[0].reference)
 
-        // The selection and the sentence, and nothing of the thread.
-        XCTAssertEqual(try contents(ofRequest: 3), [LookupFormat.instructions, "句子：最初\n选中的文字：名词"])
-
-        // A selection goes with the sentence it is under.
-        try await analyze("次", id: 2)
-        ScriptedServer.entries = [Self.entry, Self.entry, Self.entry]
-        analyzer.lookUp("甲", under: 1)
+        ScriptedServer.answers = ["回答"]
+        analyzer.ask("问题")
         try await settle()
-        analyzer.lookUp("乙", under: 5)
-        try await settle()
-        analyzer.lookUp("丙")
-        try await settle()
-        XCTAssertEqual(analyzer.lookups.suffix(3).map(\.sentence), ["最初", "次", "次"])
-        XCTAssertEqual(try contents(ofRequest: 5).last, "句子：最初\n选中的文字：甲")
-        XCTAssertEqual(try contents(ofRequest: 6).last, "句子：次\n选中的文字：乙")
+        XCTAssertFalse(try contents(ofRequest: 2).joined().contains("最初；起初"))
     }
 
     func testAFailedLookupCanBeRetried() async throws {
         try await analyze("最初", id: 1)
         ScriptedServer.entries = ["好的，以下是词条。"]
-        analyzer.lookUp("最初")
+        analyzer.lookUp("最初", in: "最初")
         try await settle()
         XCTAssertNotNil(analyzer.lookups.first?.error)
 
@@ -451,12 +517,47 @@ extension FollowUpTests {
     func testTheNextLookupStopsTheOneBeingWritten() async throws {
         try await analyze("最初", id: 1)
         ScriptedServer.entries = [Self.entry, Self.entry]
-        analyzer.lookUp("最")
-        analyzer.lookUp("初")
+        analyzer.lookUp("最", in: "最初")
+        analyzer.lookUp("初", in: "最初")
         XCTAssertEqual(analyzer.lookingUp, 2)
         try await settle()
         XCTAssertNil(analyzer.lookups[0].error)
         XCTAssertEqual(analyzer.lookups[1].entries.count, 1)
+    }
+}
+
+/// jisho.org's search, answered from `results`: no entry for anything else,
+/// and an error while `failing`.
+private enum JishoStub {
+    private static let lock = NSLock()
+    private static var _results: [String: [DictionaryEntry]] = [:]
+    private static var _searched: [String] = []
+    private static var _failing = false
+
+    static var results: [String: [DictionaryEntry]] {
+        get { lock.withLock { _results } }
+        set { lock.withLock { _results = newValue } }
+    }
+    static var searched: [String] { lock.withLock { _searched } }
+    static var failing: Bool {
+        get { lock.withLock { _failing } }
+        set { lock.withLock { _failing = newValue } }
+    }
+
+    static func reset() {
+        lock.withLock {
+            _results = [:]
+            _searched = []
+            _failing = false
+        }
+    }
+
+    static func search(_ text: String) throws -> [DictionaryEntry] {
+        try lock.withLock {
+            _searched.append(text)
+            if _failing { throw Jisho.SearchError.badStatus(503) }
+            return _results[text] ?? []
+        }
     }
 }
 
@@ -550,8 +651,9 @@ private final class ScriptedServer: URLProtocol {
         lock.withLock {
             _requests.append(body)
             let text = String(decoding: body, as: UTF8.self)
-            // JSON escapes what is not ASCII, or may.
-            let isLookup = text.contains("jisho.org")
+            // JSON escapes what is not ASCII, or may. Only the lookup's
+            // instructions name this field; a question may name jisho.org.
+            let isLookup = text.contains("ex_zh")
             if isLookup {
                 return _entries.isEmpty ? nil : _entries.removeFirst()
             }

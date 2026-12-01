@@ -57,7 +57,7 @@ final class AnalysisSheetTests: XCTestCase {
         XCTAssertEqual(model.shown?.chinese, "窗外有鸟在唱歌。")
         XCTAssertEqual(model.shown?.words.filter { !$0.isPunctuation }.count, 7)
         XCTAssertEqual(model.shown?.ruby.compactMap(\.reading).first, "まど", "the LLM's readings once done")
-        analyzer.lookUp("歌っている")
+        analyzer.lookUp("歌っている", in: captions[0].japanese)
         try await settle { analyzer.lookingUp == nil }
         XCTAssertEqual(analyzer.lookups.first?.entries.map(\.headword), ["歌う"])
         XCTAssertEqual(analyzer.lookups.first?.grammar.count, 1)

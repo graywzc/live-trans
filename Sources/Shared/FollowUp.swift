@@ -38,6 +38,8 @@ enum FollowUpFormat {
         - 用简体中文回答，日语的词句保留原文，必要时在括号里注上平假名读音。
         - 简明扼要，直接回答所问；需要举例时例句要短，并附中文翻译。
         - 可以使用粗体和列表，不要使用标题、表格和代码块。
+        - 用户有时会附上在 jisho.org 查到的词条（英文原文）。这是可靠的词典资料：讲到这些词时以它为准，\
+        不要另编词典里没有的意思；需要时把它的释义译成中文。
         """
 
     /// The question the Grammar button asks about a selection, naming the
@@ -71,27 +73,35 @@ enum FollowUpFormat {
 
     /// The thread so far, then the new question. Each sentence is a turn of
     /// the user's with its analysis as the answer, so that a question sits
-    /// after the sentence it was asked about. Lookups stay out, and so does
-    /// an analysis or a question that got nothing back: there is nothing to
-    /// refer back to, and two user turns in a row is an error to some chat
-    /// templates.
+    /// after the sentence it was asked about. A jisho.org lookup goes ahead
+    /// of the user's next turn, in its place in the thread, since two user
+    /// turns in a row is an error to some chat templates. An entry the LLM
+    /// wrote stays out, and so does an analysis or a question that got
+    /// nothing back: there is nothing to refer back to.
     static func messages(asking question: String, after thread: [SentenceAnalyzer.ThreadItem]) -> [[String: String]] {
         var messages = [["role": "system", "content": instructions]]
+        var references: [String] = []
+        func user(_ content: String) {
+            messages.append(["role": "user", "content": (references + [content]).joined(separator: "\n\n")])
+            references = []
+        }
         for item in thread {
             switch item {
             case .analysis(let analysis) where !analysis.isEmpty:
-                messages.append(["role": "user", "content": "句子：\(analysis.sentence)"])
+                user("句子：\(analysis.sentence)")
                 messages.append([
                     "role": "assistant", "content": breakdown(chinese: analysis.chinese, words: analysis.words),
                 ])
             case .followUp(let followUp) where !followUp.answer.isEmpty:
-                messages.append(["role": "user", "content": followUp.prompt])
+                user(followUp.prompt)
                 messages.append(["role": "assistant", "content": followUp.answer])
+            case .lookup(let lookup):
+                if let reference = lookup.reference { references.append(reference) }
             default:
                 break
             }
         }
-        messages.append(["role": "user", "content": question])
+        user(question)
         return messages
     }
 
