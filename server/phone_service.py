@@ -18,8 +18,6 @@ POST /picks/<video>  body: {"at": <ms>, "pick": "nemo"}, {"at": <ms>, "pick":
                    before it is kept, or null to take a pick back; a change at
                    a time, so that neither app overwrites the other's. Kept in
                    the video's folder as picks.json, gone with it.
-POST /translate    body: {"ja": "...", "to": "zh"} -> {"en": "..."}: typed text
-                   translated and kept nowhere, for Incognito.
 
 Runs on its own, since the phone plays with the Mac app and the GPU server
 off; translates with the host's ollama, as asr_server.py does, and never
@@ -180,11 +178,6 @@ def handler(path, cache, translator=translate):
                     return self.answer(400)
                 append(path, body)
                 return self.answer(204)
-            if self.path == "/translate":
-                if not valid_typed(body):
-                    return self.answer(400)
-                english = translator(body["ja"].strip(), body.get("to", "zh"))
-                return self.answer_json({"en": english}) if english else self.answer(502)
             if not self.path.startswith("/picks/"):
                 return self.answer(400)
             folder = self.video_folder()

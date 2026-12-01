@@ -137,32 +137,6 @@ struct PickClient {
     }
 }
 
-/// Typed text translated by the host's service, kept nowhere: Incognito's,
-/// whose picks are in memory alone.
-struct TypedTranslator {
-    /// The translation; nil when there is none to be had.
-    var translate: (_ japanese: String) async -> String?
-
-    static func over(host: URL?, language: String) -> TypedTranslator? {
-        guard let url = PickClient.serviceURL(host).flatMap({ URL(string: "translate", relativeTo: $0) }) else {
-            return nil
-        }
-        let session = URLSession(configuration: .ephemeral)
-        return TypedTranslator { japanese in
-            var request = URLRequest(url: url)
-            request.httpMethod = "POST"
-            request.timeoutInterval = 75
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try? JSONSerialization.data(withJSONObject: ["ja": japanese, "to": language])
-            guard let (data, response) = try? await session.data(for: request),
-                  (response as? HTTPURLResponse)?.statusCode == 200,
-                  let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            else { return nil }
-            return body["en"] as? String
-        }
-    }
-}
-
 /// A video's picks in one app: the host's record, the only one that
 /// counts, with this app's changes on top until the host has them. Each
 /// is sent as it is made; one that can't be, at the gym, waits for the

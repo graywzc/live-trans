@@ -129,30 +129,10 @@ def test_typed_text_is_kept_with_its_translation():
         server.shutdown()
 
 
-def test_translate_keeps_nothing():
-    with TemporaryDirectory() as folder:
-        asked = []
-        server = ThreadingHTTPServer(
-            ("127.0.0.1", 0), phone_service.handler(Path(folder) / "t", Path(folder), fake_translator(asked))
-        )
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        port = server.server_address[1]
-        request = urllib.request.Request(
-            f"http://127.0.0.1:{port}/translate", data=json.dumps({"ja": "雨", "to": "en"}).encode(), method="POST"
-        )
-        with urllib.request.urlopen(request) as answer:
-            assert json.load(answer) == {"en": "en:雨"}
-        assert post(port, json.dumps({"ja": "fails"}).encode(), "/translate") == 502
-        assert post(port, json.dumps({"ja": ""}).encode(), "/translate") == 400
-        assert list(Path(folder).iterdir()) == []
-        server.shutdown()
-
-
 if __name__ == "__main__":
     test_a_report_is_kept_and_anything_else_refused()
     test_the_file_keeps_only_the_last_reports()
     test_picks_are_kept_per_caption_and_can_be_taken_back()
     test_only_a_picks_change_to_a_kept_video_is_taken()
     test_typed_text_is_kept_with_its_translation()
-    test_translate_keeps_nothing()
     print("ok")
