@@ -32,9 +32,14 @@ final class LookupViewTests: XCTestCase {
         try check(lookup, minimumTexts: 6, snapshot: "lookup-jisho")
     }
 
+    func testInflectionTableLaysOutAtThePanelsMinimumWidth() throws {
+        let table = try XCTUnwrap(InflectionTable(word: "来る", partOfSpeech: "Kuru verb - special class"))
+        try check(Lookup(id: 0, text: "来る", source: .jisho, inflections: table), minimumTexts: 20, snapshot: "lookup-inflections")
+    }
+
     private func check(_ lookup: Lookup, minimumTexts: Int, snapshot: String) throws {
         let width = SidePanelView.minWidth
-        let view = LookupView(lookup: lookup, fontSize: 15, isLoading: false)
+        let view = LookupView(lookup: lookup, fontSize: 15, isLoading: false, onShowInflections: { _ in })
             .padding()
             .frame(width: width)
             .fixedSize(horizontal: false, vertical: true)

@@ -49,16 +49,21 @@ struct Lookup: Equatable, Identifiable {
     var source = Source.llm
     var entries: [DictionaryEntry] = []
     var grammar: [GrammarPoint] = []
+    /// jisho.org's inflection table for a word of an entry above, asked for
+    /// with its Show inflections; such a lookup has nothing else.
+    var inflections: InflectionTable?
     var error: String?
 
     var isEmpty: Bool {
-        entries.isEmpty && grammar.isEmpty
+        entries.isEmpty && grammar.isEmpty && inflections == nil
     }
 
     /// jisho.org's entries as reference for the LLM, in jisho.org's own
     /// English; nil for what the LLM wrote, or what jisho.org didn't have.
     var reference: String? {
-        guard source == .jisho, !entries.isEmpty else { return nil }
+        guard source == .jisho else { return nil }
+        if let inflections { return inflections.text }
+        guard !entries.isEmpty else { return nil }
         var lines = ["我在读「\(sentence)」时在 jisho.org 查了「\(text)」，词条如下："]
         for entry in entries {
             let reading = entry.reading.isEmpty || entry.reading == entry.headword ? "" : "【\(entry.reading)】"

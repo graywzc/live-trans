@@ -445,6 +445,23 @@ final class SentenceAnalyzer {
     }
 
     /// Look the same text up again, after it failed.
+    /// jisho.org's inflection table for a word of a jisho.org entry, at the
+    /// end of the thread like a lookup, and like one along with the
+    /// questions after it. Made here, by jisho.org's rules: nothing to wait
+    /// for. The same table asked for again is turned to, not added twice.
+    func showInflections(of entry: DictionaryEntry, from lookupID: Int) {
+        guard let table = InflectionTable(entry: entry) else { return }
+        if let shown = lookups.first(where: { $0.inflections == table }) {
+            reveal(shown.id)
+            return
+        }
+        let sentence = lookups.first { $0.id == lookupID }?.sentence ?? ""
+        let id = nextID
+        nextID += 1
+        lookups.append(Lookup(id: id, text: table.word, sentence: sentence, source: .jisho, inflections: table))
+        reveal(id)
+    }
+
     func retryLookup(_ id: Int) {
         guard let index = lookups.firstIndex(where: { $0.id == id }), lookups[index].error != nil else { return }
         let lookup = lookups.remove(at: index)

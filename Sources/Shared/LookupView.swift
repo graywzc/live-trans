@@ -3,7 +3,9 @@ import SwiftUI
 /// A looked-up selection, set out the way jisho.org sets out a word: the
 /// headword under its reading, tags, numbered meanings under their part of
 /// speech, then the grammar. All of it can be selected and looked up in turn.
-/// An entry from jisho.org says so, and is in jisho.org's English.
+/// An entry from jisho.org says so, and is in jisho.org's English; a verb or
+/// adjective in one offers jisho.org's inflection table, which is shown as
+/// a lookup of its own.
 /// Shared by the Mac's panel and the phone's sheet, through each app's
 /// `Palette` and `SelectableText`.
 struct LookupView: View {
@@ -14,6 +16,8 @@ struct LookupView: View {
     /// The entry is still being written.
     let isLoading: Bool
     var onRetry: (() -> Void)?
+    /// Show inflections was clicked under the entry.
+    var onShowInflections: ((DictionaryEntry) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -31,7 +35,13 @@ struct LookupView: View {
             .font(.system(size: fontSize * 0.85))
             .foregroundStyle(.gray)
             ForEach(lookup.entries) { entry in
-                EntryView(entry: entry, fontSize: fontSize)
+                EntryView(
+                    entry: entry, fontSize: fontSize,
+                    onShowInflections: lookup.source == .jisho ? onShowInflections : nil
+                )
+            }
+            if let table = lookup.inflections {
+                InflectionTableView(table: table, fontSize: fontSize)
             }
             if !lookup.grammar.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -73,6 +83,7 @@ struct LookupView: View {
 private struct EntryView: View {
     let entry: DictionaryEntry
     let fontSize: CGFloat
+    var onShowInflections: ((DictionaryEntry) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -94,6 +105,21 @@ private struct EntryView: View {
                             .background(Self.color(ofTag: tag), in: RoundedRectangle(cornerRadius: 3))
                     }
                 }
+            }
+            // Where jisho.org has it: under the tags, for the words it
+            // has a table for.
+            if let onShowInflections, InflectionTable(entry: entry) != nil {
+                Button {
+                    onShowInflections(entry)
+                } label: {
+                    Text("Show inflections")
+                        .font(.system(size: fontSize * 0.8))
+                        .underline()
+                        .foregroundStyle(Color(red: 0.4, green: 0.6, blue: 0.95))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("jisho.org's table of the forms of \(entry.headword), here in the thread")
             }
             ForEach(Array(entry.senses.enumerated()), id: \.element.id) { index, sense in
                 // As on jisho.org, the part of speech heads the meanings
@@ -148,6 +174,56 @@ private struct SenseView: View {
                     }
                 }
             }
+        }
+    }
+}
+
+/// jisho.org's inflection table: a row per form, affirmative and negative,
+/// under the part of speech it is for. Each form can be selected.
+private struct InflectionTableView: View {
+    let table: InflectionTable
+    let fontSize: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SelectableText(table.caption, size: fontSize * 0.8, color: Palette.gray)
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                GridRow {
+                    Color.clear.frame(width: 1, height: 1)
+                    Text("Affirmative")
+                    Text("Negative")
+                }
+                .font(.system(size: fontSize * 0.75, weight: .semibold))
+                .foregroundStyle(.gray)
+                ForEach(table.rows, id: \.label) { row in
+                    GridRow(alignment: .lastTextBaseline) {
+                        Text(row.label)
+                            .font(.system(size: fontSize * 0.75, weight: .semibold))
+                            .foregroundStyle(.gray)
+                        FormView(form: row.affirmative, fontSize: fontSize)
+                        FormView(form: row.negative, fontSize: fontSize)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct FormView: View {
+    let form: InflectionTable.Form
+    let fontSize: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // The reading of 来, which changes with the form.
+            if let furigana = form.furigana {
+                Text(furigana)
+                    .font(.system(size: fontSize * 0.55))
+                    .foregroundStyle(Palette.lightGray)
+            }
+            // A form is never broken over lines; the labels give way.
+            SelectableText(form.text, size: fontSize * 0.9)
+                .fixedSize()
         }
     }
 }
