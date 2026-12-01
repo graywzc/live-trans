@@ -241,6 +241,69 @@ final class FollowUpTests: XCTestCase {
         XCTAssertEqual(analyzer.followUps.last?.question, FollowUpFormat.grammarQuestion(about: "最初", in: "最初"))
     }
 
+    func testAQuotedQuestionCarriesTheQuoteAndKeepsItOnRetry() async throws {
+        analyzer.quote("食べて")
+        XCTAssertNil(analyzer.quote)
+
+        try await analyze("最初", id: 1)
+        try await analyze("次", id: 2)
+        // Selected under the first sentence, it names the first.
+        analyzer.quote(" 食べて\n", under: 0)
+        let quote = try XCTUnwrap(analyzer.quote)
+        XCTAssertEqual(quote, Quote(text: "食べて", sentence: "最初"))
+
+        analyzer.ask("为什么用て？", quoting: quote)
+        try await settle()
+        XCTAssertEqual(analyzer.followUps.first?.question, "为什么用て？")
+        XCTAssertEqual(analyzer.followUps.first?.quote, quote)
+        let asked = FollowUpFormat.question("为什么用て？", quoting: quote)
+        XCTAssertTrue(asked.contains("「食べて」") && asked.contains("「最初」") && asked.hasSuffix("为什么用て？"))
+        XCTAssertNotNil(analyzer.followUps.first?.error)
+
+        ScriptedServer.answers = ["连接"]
+        analyzer.retryFollowUp()
+        try await settle()
+        XCTAssertEqual(analyzer.followUps.first?.quote, quote)
+        XCTAssertEqual(try contents(ofRequest: 3).last, asked)
+
+        // Asked about later, the earlier question goes with its quote.
+        ScriptedServer.answers = ["好"]
+        analyzer.ask("还有呢？")
+        try await settle()
+        let later = try contents(ofRequest: 4)
+        XCTAssertEqual(Array(later.suffix(3)), [asked, "连接", "还有呢？"])
+    }
+
+    /// A picture of the panel with a quote over the field, and a quoted
+    /// question answered above it.
+    func testPanelShowsTheQuote() async throws {
+        try await analyze("最初", id: 1)
+        ScriptedServer.answers = ["**て形**表示连接。"]
+        analyzer.quote("食べて", under: 0)
+        analyzer.ask("为什么用て？", quoting: analyzer.quote)
+        try await settle()
+        analyzer.quote("表示连接", under: 2)
+        analyzer.draft = "还有别的用法吗？"
+        let panel = SidePanel()
+        panel.show(.analysis)
+        let window = TestScreen.window(width: 480, height: 520)
+        window.contentView = NSHostingView(rootView: SidePanelView()
+            .environment(analyzer).environment(panel).environment(JishoBrowser())
+            .frame(width: 480, height: 520)
+            .background(Color.black)
+            .preferredColorScheme(.dark))
+        window.orderFrontRegardless()
+        defer { window.close() }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        if let dir = ProcessInfo.processInfo.environment["SNAPSHOT_DIR"], let view = window.contentView,
+           let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?
+                .write(to: URL(fileURLWithPath: "\(dir)/quote-panel.png"))
+        }
+        XCTAssertEqual(analyzer.quote?.text, "表示连接")
+    }
+
     func testAFailedQuestionCanBeAskedAgain() async throws {
         try await analyze("最初", id: 1)
         analyzer.ask("问题")

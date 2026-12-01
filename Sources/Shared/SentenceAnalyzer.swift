@@ -123,6 +123,8 @@ final class SentenceAnalyzer {
     /// The question being typed. Here rather than in the view, which is gone
     /// while the panel shows Jisho: looking a word up doesn't lose the question.
     var draft = ""
+    /// What the question being typed is about, quoted from the panel.
+    var quote: Quote?
 
     struct Reveal: Equatable {
         let id: Int
@@ -263,12 +265,13 @@ final class SentenceAnalyzer {
 
     /// Ask about the sentences. The request carries the thread as it stands:
     /// every analysis, and the earlier questions with their answers.
-    func ask(_ question: String) {
+    func ask(_ question: String, quoting quote: Quote? = nil) {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canAsk, !question.isEmpty else { return }
-        let messages = FollowUpFormat.messages(asking: question, after: thread)
+        let followUp = FollowUp(id: nextID, question: question, quote: quote)
+        let messages = FollowUpFormat.messages(asking: followUp.prompt, after: thread)
         let index = followUps.count
-        followUps.append(FollowUp(id: nextID, question: question))
+        followUps.append(followUp)
         reveal(nextID)
         nextID += 1
         guard let client = makeClient() else {
@@ -304,11 +307,20 @@ final class SentenceAnalyzer {
         ask(FollowUpFormat.grammarQuestion(about: text, in: sentence))
     }
 
+    /// Quote text selected in the panel for the next question, which is
+    /// about it as said under the sentence (see `lookUp`). It takes the
+    /// place of the quote before.
+    func quote(_ text: String, under itemID: Int? = nil) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let sentence = sentence(under: itemID) else { return }
+        quote = Quote(text: text, sentence: sentence)
+    }
+
     /// Ask the last question again, after it failed.
     func retryFollowUp() {
         guard !isAnswering, let last = followUps.last, last.error != nil else { return }
         followUps.removeLast()
-        ask(last.question)
+        ask(last.question, quoting: last.quote)
     }
 
     /// Look up text selected in the panel: a word, a conjugated form, a
@@ -395,6 +407,7 @@ final class SentenceAnalyzer {
         analyses = []
         followUps = []
         lookups = []
+        quote = nil
         revealed = nil
         nextID = 0
     }
