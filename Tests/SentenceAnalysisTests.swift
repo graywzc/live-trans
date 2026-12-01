@@ -482,6 +482,40 @@ extension FollowUpTests {
         XCTAssertTrue(second[0].contains("jisho.org"))
     }
 
+    func testInflectionsGoIntoTheThreadAndAlongWithLaterQuestions() async throws {
+        try await analyze("照る", id: 1)
+        let entry = DictionaryEntry(
+            id: 0, headword: "照る", reading: "てる",
+            senses: [Sense(id: 0, partOfSpeech: "Godan verb with 'ru' ending, Intransitive verb", definition: "to shine")]
+        )
+        JishoStub.results = ["照った": [entry]]
+        analyzer.lookUpOnJisho("照った")
+        try await settle()
+        analyzer.showInflections(of: entry, from: 1)
+        XCTAssertEqual(analyzer.thread.map(\.id), [0, 1, 2])
+        let shown = try XCTUnwrap(analyzer.lookups.last)
+        XCTAssertEqual(shown.text, "照る")
+        XCTAssertEqual(shown.sentence, "照る")
+        XCTAssertEqual(shown.inflections?.rows.first?.negative.text, "照らない")
+        XCTAssertEqual(analyzer.revealed?.id, 2)
+
+        // Asked for again, it is turned to rather than added.
+        analyzer.showInflections(of: entry, from: 1)
+        XCTAssertEqual(analyzer.lookups.count, 2)
+
+        ScriptedServer.answers = ["回答"]
+        analyzer.ask("问题")
+        try await settle()
+        let question = try XCTUnwrap(try contents(ofRequest: 1).last)
+        XCTAssertTrue(question.contains("jisho.org 查了「照った」"))
+        XCTAssertTrue(question.contains("Past：照った｜照らなかった"))
+        XCTAssertTrue(question.hasSuffix("问题"))
+
+        // Nothing for a word jisho.org has no table for.
+        analyzer.showInflections(of: DictionaryEntry(id: 0, headword: "猫", reading: "ねこ"), from: 1)
+        XCTAssertEqual(analyzer.lookups.count, 2)
+    }
+
     func testAJishoLookupGoesWithTheSentenceItIsUnder() async throws {
         try await analyze("最初", id: 1)
         try await analyze("次", id: 2)

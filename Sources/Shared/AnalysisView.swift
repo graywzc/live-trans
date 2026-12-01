@@ -215,10 +215,10 @@ struct AnalysisThread: View {
                     case .lookup(let lookup):
                         LookupView(
                             lookup: lookup, fontSize: tableFontSize,
-                            isLoading: analyzer.lookingUp == lookup.id
-                        ) {
-                            analyzer.retryLookup(lookup.id)
-                        }
+                            isLoading: analyzer.lookingUp == lookup.id,
+                            onRetry: { analyzer.retryLookup(lookup.id) },
+                            onShowInflections: { analyzer.showInflections(of: $0, from: lookup.id) }
+                        )
                     }
                 }
                 // The button a caption's selection gets, but jisho.org's
