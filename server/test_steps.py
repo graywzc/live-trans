@@ -1013,6 +1013,17 @@ def test_played_back_in_a_stretch_left_for_another_its_captions_go_on_first():
     assert not job.jump(50.0) and not job.jump(350.0)
 
 
+def test_the_idle_timeout_is_counted_from_when_the_server_is_ready_not_from_when_it_began_to_load():
+    original = srv._last_request_at
+    try:
+        # As after two minutes of loading the models with no request yet.
+        srv._last_request_at = time.time() - 120
+        srv.start_idle_watchdog(3600)
+        assert time.time() - srv._last_request_at < 5, srv._last_request_at
+    finally:
+        srv._last_request_at = original
+
+
 def slow_wav_file(samples, rate):
     """`samples` as a WAV file served over HTTP at `rate` bytes a second,
     like a video fetched at playback pace."""

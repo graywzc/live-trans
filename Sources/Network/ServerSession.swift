@@ -137,8 +137,8 @@ enum SSH {
 
 /// Keeps the GPU server up while the app is captioning. The server is started
 /// detached over ssh, a heartbeat says "still here", /shutdown releases the GPU
-/// on a clean stop, and the server's own idle timeout covers a crash or a
-/// closed lid.
+/// on a clean stop, and the server's own idle timeout (three heartbeats
+/// missed) covers a crash or a closed lid.
 ///
 /// Detached matters: an earlier design kept the ssh connection open and let
 /// SIGHUP stop the server, and any network blip then killed it mid-session.
@@ -167,7 +167,6 @@ actor ServerSession {
 
     private let config: ServerConfig
     private var client: ASRClient?
-    private var owned = false
     private var heartbeat: Task<Void, Never>?
     private var recovery: Task<Void, Never>?
     private var lastRecoveryAt = Date.distantPast
@@ -190,8 +189,10 @@ actor ServerSession {
 
         if let health = await client.health(timeout: 3) {
             if health.translatesInto == config.target {
-                // Someone else (another Mac, say) started it; theirs to stop.
-                startHeartbeat(client)
+                // Up already: left by this app when it last went without
+                // saying so, or started by hand. Used as it is, and shut
+                // down with the rest when this session stops.
+                adopt(client)
                 return (client, health)
             }
             // Translating into another language: started again with this one.
@@ -205,9 +206,14 @@ actor ServerSession {
 
         onProgress("Starting GPU server on \(host)…")
         let health = try await launch(client)
-        owned = true
         startHeartbeat(client)
         return (client, health)
+    }
+
+    /// Takes a server found up as this session's own.
+    func adopt(_ client: ASRClient) {
+        self.client = client
+        startHeartbeat(client)
     }
 
     /// Try to bring the server back after a failed request. Returns at once;
@@ -221,22 +227,23 @@ actor ServerSession {
         recovery = Task {
             defer { recovery = nil }
             if await client.health(timeout: 3) != nil { return }  // a transient blip
-            if (try? await launch(client)) != nil {
-                owned = true
-            }
+            _ = try? await launch(client)
         }
     }
 
-    /// Release the GPU now, if we were the ones who started the server.
+    /// Release the GPU now: the server is shut down whoever started it,
+    /// so nothing is left at work on the host once the app has stopped. (One
+    /// found up used to be left for whoever started it, and then went on
+    /// with its video until its idle timeout.)
     func stop() async {
         heartbeat?.cancel()
         heartbeat = nil
         recovery?.cancel()
         recovery = nil
-        if owned, let client {
+        if let client {
             await client.shutdown()
-            owned = false
         }
+        client = nil
     }
 
     /// The ssh alias may only exist in ~/.ssh/config, so ask the host itself

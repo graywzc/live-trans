@@ -139,6 +139,60 @@ final class ASRClientTests: XCTestCase {
     }
 }
 
+/// Records the paths asked of a made-up host and answers each with `{}`.
+private final class RecordingHost: URLProtocol {
+    private static let lock = NSLock()
+    private static var _asked: [String] = []
+
+    static var asked: [String] {
+        get { lock.withLock { _asked } }
+        set { lock.withLock { _asked = newValue } }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let url = request.url!
+        Self.asked = Self.asked + ["\(request.httpMethod ?? "GET") \(url.path)"]
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data("{}".utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+final class ServerSessionTests: XCTestCase {
+    /// A server found up when the session began (left by the app when it
+    /// last went without a word, say) is shut down with the session all
+    /// the same: nothing stays at work on the host once the app stops.
+    func testAServerFoundUpIsShutDownWhenTheSessionStops() async {
+        RecordingHost.asked = []
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [RecordingHost.self]
+        var client = ASRClient(baseURL: URL(string: "http://gpubox.invalid:8770")!)
+        client.session = URLSession(configuration: configuration)
+        let session = ServerSession(config: ServerConfig(
+            sshHost: "gpubox", port: 8770, remoteDir: "~/livetrans",
+            remotePython: "~/venvs/livetrans/bin/python", idleTimeout: 90
+        ))
+        await session.adopt(client)
+        await session.stop()
+        XCTAssertEqual(RecordingHost.asked, ["POST /shutdown"])
+        // Stopped again, as a quit after Stop: nothing more to ask.
+        await session.stop()
+        XCTAssertEqual(RecordingHost.asked, ["POST /shutdown"])
+    }
+
+    /// Three heartbeats missed and the server stops by itself.
+    func testTheIdleTimeoutIsThreeHeartbeats() {
+        AppSettings.registerDefaults()
+        XCTAssertEqual(UserDefaults.standard.integer(forKey: AppSettings.idleTimeout), 90)
+    }
+}
+
 final class ServerConfigTests: XCTestCase {
     func testLaunchCommandDetachesServer() {
         let config = ServerConfig(
