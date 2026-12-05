@@ -157,6 +157,13 @@ final class ChromeVideoTests: XCTestCase {
         XCTAssertEqual(probe.manifest, "https://cdn.example.tv/a/index.m3u8?t=1")
         XCTAssertEqual(probe.page, "https://example.tv/watch")
         XCTAssertNil(probe.source)
+        XCTAssertNil(probe.origin, "no crossorigin attribute on the element")
+        // With the attribute, the origin of the video's own frame.
+        context.evaluateScript("video.crossOrigin = 'anonymous'; inner.location = { origin: 'https://player.example.tv' }")
+        let asked = try XCTUnwrap(context.evaluateScript(ChromeScript.mediaProbeJavaScript)?.toString())
+        XCTAssertNil(context.exception)
+        XCTAssertEqual(ChromeScript.mediaProbe(fromResult: asked + "|7|Title")?.origin, "https://player.example.tv")
+        context.evaluateScript("video.crossOrigin = null")
         // With no video anywhere, the frames change nothing.
         context.evaluateScript("video.readyState = 0")
         XCTAssertEqual(context.evaluateScript(ChromeScript.javaScript(""))?.toString(), "none")
@@ -480,5 +487,29 @@ final class MediaProbeTests: XCTestCase {
         XCTAssertNil(page.problem)
         XCTAssertNil(ChromeScript.mediaProbe(fromResult: "none"))
         XCTAssertNil(ChromeScript.mediaProbe(fromResult: "gone"))
+    }
+
+    /// A site may refuse a video asked for without the Origin header Chrome
+    /// sends for an element with a `crossorigin` attribute.
+    func testAVideoAskedForAcrossOriginsIsFetchedWithItsOrigin() throws {
+        let file = "https://example.tv/play/token=1"
+        let start = "clear 600 \(encoded(file))  \(encoded("https://example.tv/video/1")) ua video"
+        let crossOrigin = try XCTUnwrap(ChromeScript.mediaProbe(
+            fromResult: "\(start) \(encoded("https://example.tv"))|1|T"
+        ))
+        XCTAssertEqual(crossOrigin.origin, "https://example.tv")
+        XCTAssertEqual(crossOrigin.fetchHeaders, [
+            "User-Agent": "ua", "Referer": "https://example.tv/video/1", "Origin": "https://example.tv",
+        ])
+        // No attribute, no header: the field is there and empty.
+        let plain = try XCTUnwrap(ChromeScript.mediaProbe(fromResult: "\(start) |1|T"))
+        XCTAssertNil(plain.origin)
+        XCTAssertFalse(plain.isAd)
+        XCTAssertEqual(plain.fetchHeaders, ["User-Agent": "ua", "Referer": "https://example.tv/video/1"])
+        // A page the host asks yt-dlp about is sent neither.
+        let page = try XCTUnwrap(ChromeScript.mediaProbe(
+            fromResult: "clear 100   \(encoded("https://x/")) ua video \(encoded("https://x"))|1|T"
+        ))
+        XCTAssertEqual(page.fetchHeaders, ["User-Agent": "ua"])
     }
 }

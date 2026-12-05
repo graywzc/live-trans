@@ -992,12 +992,10 @@ final class DevPipeline {
             }
             return
         }
-        var headers = ["User-Agent": probe.userAgent]
-        if probe.mediaURL != nil { headers["Referer"] = probe.page }
         let title = video.tabs.first { $0.id == probe.tabID }?.title
             ?? video.pinned.flatMap { $0.id == probe.tabID ? $0.title : nil }
         await startJob(
-            url: probe.mediaURL, page: probe.page, headers: headers, duration: probe.duration, tabID: probe.tabID,
+            url: probe.mediaURL, page: probe.page, headers: probe.fetchHeaders, duration: probe.duration, tabID: probe.tabID,
             title: title, client: client
         )
     }
