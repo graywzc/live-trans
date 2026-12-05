@@ -546,7 +546,7 @@ enum ChromeScript {
     /// empty for a player that assembles the stream itself (a blob:), and
     /// the manifest is the last HLS or DASH playlist the video's frame
     /// loaded, if any. "ad" when the video plays the pre-roll its frame's
-    /// player config names (`"vod":{"time":"<ad file>"`, as huavod's does),
+    /// player config names (`"vod":{"time":"<ad file>"`),
     /// or a file named `preroll-video_…` should that config change. The
     /// origin is that of the video's frame when the element has a
     /// `crossorigin` attribute, and empty otherwise.
