@@ -5170,6 +5170,11 @@ def start_idle_watchdog(timeout):
     network or a hard-killed laptop would otherwise leave the model pinned in
     GPU memory. This is the backstop for that.
     """
+    global _last_request_at
+    # Counted from now, not from when the models began to load: loading
+    # them can take longer than the timeout.
+    _last_request_at = time.time()
+
     def watch():
         while True:
             time.sleep(5)

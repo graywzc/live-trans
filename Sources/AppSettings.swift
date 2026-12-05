@@ -64,7 +64,9 @@ extension AppSettings {
             asrPort: 8770,
             remoteDir: "~/livetrans",
             remotePython: "~/venvs/livetrans/bin/python",
-            idleTimeout: 180,
+            // Three heartbeats missed (see ServerSession): the host is not
+            // left at work for long once the app is gone without a word.
+            idleTimeout: 90,
             inputDeviceName: "BlackHole",
             autoRouteOutput: true,
             showFurigana: true,
