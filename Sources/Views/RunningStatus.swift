@@ -6,7 +6,20 @@ import SwiftUI
 /// and a click opens the whole list. Each task with a bar in Activity has
 /// a swatch of its color there.
 struct RunningStatus: View {
-    let items: [String]
+    /// What the host says it is busy with.
+    let running: [String]
+    /// Whether the step is held by Pause: said first, with what still runs
+    /// under it (the audio download, a batch being finished).
+    var paused = false
+
+    init(items: [String], paused: Bool = false) {
+        running = items
+        self.paused = paused
+    }
+
+    static let pausedLabel = "Paused"
+
+    private var items: [String] { paused ? [Self.pausedLabel] + running : running }
 
     /// At most this many are listed one under another in the row, which is
     /// as tall as the Start button.
@@ -61,8 +74,7 @@ struct RunningStatus: View {
             isOpen.toggle()
         } label: {
             HStack(spacing: 6) {
-                ProgressView()
-                    .controlSize(.mini)
+                spinner(for: items[0])
                 if naming {
                     Self.swatch(for: items[0])
                     Text(items[0])
@@ -72,7 +84,7 @@ struct RunningStatus: View {
                             .background(.gray.opacity(0.3), in: Capsule())
                     }
                 } else {
-                    Text("\(items.count) running")
+                    Text(paused ? Self.pausedLabel : "\(items.count) running")
                 }
                 Image(systemName: "chevron.up")
                     .imageScale(.small)
@@ -89,14 +101,26 @@ struct RunningStatus: View {
 
     private func line(_ item: String) -> some View {
         HStack(spacing: 6) {
-            ProgressView()
-                .controlSize(.mini)
+            spinner(for: item)
             Self.swatch(for: item)
             Text(item)
                 .lineLimit(1)
         }
         .font(.caption)
         .foregroundStyle(.gray)
+    }
+
+    /// Turning for a task under way; still, a pause mark, for the hold.
+    @ViewBuilder
+    private func spinner(for item: String) -> some View {
+        if paused, item == Self.pausedLabel {
+            Image(systemName: "pause.fill")
+                .imageScale(.small)
+                .frame(width: 12)
+        } else {
+            ProgressView()
+                .controlSize(.mini)
+        }
     }
 
     /// A task's swatch: its color on its bar in Activity, striped for the
