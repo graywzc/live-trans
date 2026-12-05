@@ -740,11 +740,11 @@ PRODUCTION_FINISH = os.getenv("LIVETRANS_PRODUCTION_FINISH", "1") != "0"
 # rest at once when the fetch is done, else a section at a time.
 SECTION_SECONDS = float(os.getenv("LIVETRANS_SECTION_SECONDS", "600"))
 SECTION_TAIL = 60.0
-# The video played from where the captions have not reached, its audio
-# fetched already: the captions, the speakers, the speaker cuts and the
+# The video played from where the captions have not reached: the captions, the speakers, the speaker cuts and the
 # other recognizers go on from there, a section at a time as from the
 # start, and come back for what they passed over once they reach the end
-# or what was made before (see Stretch). Only when they are this far
+# or what was made before (see Stretch). Where its audio is not fetched
+# yet, as soon as it is. Only when they are this far
 # behind the moment, so a video played on just past them is not cut into
 # pieces. They begin JUMP_LEAD before it, so the sentence being spoken
 # there is heard whole.
@@ -3779,6 +3779,11 @@ class PrefetchJob:
         self.stretch_lock = threading.Lock()
         self.focus = self.stretches[0]
         self.jump_to = None
+        # Where the video is played ahead of the audio fetched, in seconds
+        # of it, for the captions to go on from once it is fetched; and the
+        # last reason a jump was not made, so it is logged once.
+        self.play_at = None
+        self.jump_refused = None
         # For the timing lines in the log after a jump: when it was asked
         # for, where its stretch begins, and whether its first captions
         # were made and sent to the app yet.
@@ -4123,41 +4128,91 @@ class PrefetchJob:
         return stretch.end if stretch.end is not None else self.offset + self.fetched
 
     def jump(self, at):
-        """The video played from `at`, in seconds of it: whether the
-        captions are to go on from a little before there, once the batch
-        being heard is done (see JUMP_AHEAD). Only where the audio is
-        fetched already, and they are that far behind; the fetch goes on
-        as it was."""
-        def refused(why):
-            print(f"prefetch {self.id}: timing: played from {float(at):.0f}s, captions stay: {why}", flush=True)
+        """The video is played at `at`, in seconds of it, where there are
+        no captions yet: whether they are to go on from a little before
+        there, once the batch being heard is done (see JUMP_AHEAD). Where
+        the audio is not fetched yet the place is kept, and they go on
+        from there as soon as it is (see _take_jump); the fetch goes on
+        as it was. The app says where the video is every few seconds, so
+        only a change of answer is logged."""
+        def refused(kind, why):
+            if kind != self.jump_refused:
+                print(f"prefetch {self.id}: timing: played from {float(at):.0f}s, captions stay: {why}", flush=True)
+            self.jump_refused = kind
             return False
 
         if self.captions_kept or self.heard_all or self.stop_event.is_set() or self.caption_error \
                 or self.state not in ("running", "done"):
-            return refused("captions kept, done or stopped")
+            self.play_at = None
+            return refused("over", "captions kept, done or stopped")
         point = self._samples(float(at))
         with self.stretch_lock:
             if point > self.offset + self.fetched - 1.0:
-                return refused(f"audio fetched only to {self._video(self.offset + self.fetched):.0f}s")
+                if self.fetch_done:
+                    self.play_at = None
+                    return refused("past", "past the end of the audio")
+                self.play_at = float(at)
+                return refused("unfetched", f"audio fetched only to {self._video(self.offset + self.fetched):.0f}s; "
+                               "they go on from there once it is")
+            self.play_at = None
             stretch = next((s for s in self.stretches
                             if s.start <= point < (s.end if s.end is not None else float("inf"))), None)
-            if stretch is None or stretch.heard_all:
-                return refused("captions made there already")
+            if stretch is None or stretch.heard_all or point <= stretch.ready:
+                return refused("made", "captions made there already")
             if point - stretch.ready < JUMP_AHEAD:
-                return refused(f"captions at {self._video(stretch.ready):.0f}s, within {JUMP_AHEAD:.0f}s")
-            self.jump_to = max(point - JUMP_LEAD, stretch.ready)
+                if stretch is self.focus and self.jump_to is None:
+                    return refused("near", f"captions at {self._video(stretch.ready):.0f}s, within {JUMP_AHEAD:.0f}s")
+                # Back in a stretch left for another: its captions go on
+                # where they were, before the others'.
+                self.jump_to = stretch.ready
+                self.jump_refused = None
+                return True
+            start = max(point - JUMP_LEAD, stretch.ready)
+            # Asked again while the batch before it is heard: the same jump.
+            news = self.jump_to is None or abs(start - self.jump_to) >= JUMP_AHEAD
+            self.jump_to = start
             self.jumped_at, self.jumped_from = time.time(), self.jump_to
             self.jump_made = self.jump_sent = False
-        print(f"prefetch {self.id}: timing: played from {float(at):.0f}s, ahead of the captions at "
-              f"{self._video(stretch.ready):.0f}s; GPU {_gpu_gate.held()}", flush=True)
-        return True
+            self.jump_refused = None
+        if news:
+            print(f"prefetch {self.id}: timing: played from {float(at):.0f}s, ahead of the captions at "
+                  f"{self._video(stretch.ready):.0f}s; GPU {_gpu_gate.held()}", flush=True)
+        return news
+
+    def _awaited_jump(self):
+        """Where the captions go on from now that the audio has come to
+        where the video was played before it had (see jump), or None:
+        not there yet, or the captions are. With stretch_lock held."""
+        if self.play_at is None:
+            return None
+        point = self._samples(self.play_at)
+        if point > self.offset + self.fetched - 1.0:
+            if self.fetch_done:
+                self.play_at = None
+            return None
+        at, self.play_at = self.play_at, None
+        stretch = next((s for s in self.stretches
+                        if s.start <= point < (s.end if s.end is not None else float("inf"))), None)
+        if stretch is None or stretch.heard_all or point <= stretch.ready:
+            return None
+        if point - stretch.ready < JUMP_AHEAD:
+            return stretch.ready
+        start = max(point - JUMP_LEAD, stretch.ready)
+        self.jumped_at, self.jumped_from = time.time(), start
+        self.jump_made = self.jump_sent = False
+        print(f"prefetch {self.id}: timing: the audio has come to {at:.0f}s, where the video was played, "
+              f"ahead of the captions at {self._video(stretch.ready):.0f}s", flush=True)
+        return start
 
     def _take_jump(self):
         """The stretch asked for by jump begun, between two batches: the one
-        it falls in ends there. When the captions have nearly reached it
+        it falls in ends there. So is one asked for before its audio was
+        fetched, once it is. When the captions have nearly reached it
         meanwhile, they go on as they are, that stretch first."""
         with self.stretch_lock:
             start, self.jump_to = self.jump_to, None
+            if start is None:
+                start = self._awaited_jump()
             if start is None:
                 return
             stretch = next((s for s in self.stretches
