@@ -372,6 +372,10 @@ struct MediaProbe: Equatable {
     let userAgent: String
     /// The site's own pre-roll ad is playing, not the video.
     var isAd = false
+    /// The origin the video's page asks for it from, when it does so across
+    /// origins (a `crossorigin` attribute on the element): Chrome then sends
+    /// an Origin header, and a site may refuse a request without one.
+    var origin: String?
 
     /// The URL ffmpeg can read, if the page gave one away; else the server
     /// asks yt-dlp about the page.
@@ -379,6 +383,18 @@ struct MediaProbe: Equatable {
 
     var isFetchable: Bool {
         !encrypted && (mediaURL != nil || page.hasPrefix("http"))
+    }
+
+    /// What the host sends with its requests for the video, as Chrome does:
+    /// the page as the referrer of a link read from it, and the Origin of a
+    /// video asked for across origins.
+    var fetchHeaders: [String: String] {
+        var headers = ["User-Agent": userAgent]
+        if mediaURL != nil {
+            headers["Referer"] = page
+            if let origin { headers["Origin"] = origin }
+        }
+        return headers
     }
 
     /// Why the host cannot fetch it, for the viewer.
@@ -526,12 +542,14 @@ enum ChromeScript {
 
     /// What the page's video is made of, so its audio can be fetched ahead
     /// of the viewer: "<clear|drm> <duration> <source> <manifest> <page>
-    /// <user agent> <ad|video>", the texts percent-encoded. The source is
+    /// <user agent> <ad|video> <origin>", the texts percent-encoded. The source is
     /// empty for a player that assembles the stream itself (a blob:), and
     /// the manifest is the last HLS or DASH playlist the video's frame
     /// loaded, if any. "ad" when the video plays the pre-roll its frame's
     /// player config names (`"vod":{"time":"<ad file>"`, as huavod's does),
-    /// or a file named `preroll-video_…` should that config change.
+    /// or a file named `preroll-video_…` should that config change. The
+    /// origin is that of the video's frame when the element has a
+    /// `crossorigin` attribute, and empty otherwise.
     static let mediaProbeJavaScript = javaScript(
         "const src = v.currentSrc || v.src || ''; "
             // The player's own frame is the one that loaded the playlist.
@@ -546,9 +564,12 @@ enum ChromeScript {
             // The config is JSON, its slashes written "\/".
             + #"const adFile = config ? file(config[1].replace(/\\\//g, '/')) : ''; "#
             + #"const ad = src !== '' && (file(src) === adFile || /\/preroll-video_[^/]*$/.test(file(src))); "#
+            + "const view = v.ownerDocument.defaultView || window; "
+            + "const origin = v.crossOrigin != null && view.location ? view.location.origin || '' : ''; "
             + "return [v.mediaKeys ? 'drm' : 'clear', isFinite(v.duration) ? v.duration : 0, "
             + "encodeURIComponent(src.startsWith('blob:') ? '' : src), encodeURIComponent(manifest), "
-            + "encodeURIComponent(location.href), encodeURIComponent(navigator.userAgent), ad ? 'ad' : 'video'].join(' ');"
+            + "encodeURIComponent(location.href), encodeURIComponent(navigator.userAgent), ad ? 'ad' : 'video', "
+            + "encodeURIComponent(origin)].join(' ');"
     )
 
     /// A `mediaProbeJavaScript` result.
@@ -556,17 +577,19 @@ enum ChromeScript {
         let parts = result.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
         guard parts.count >= 2, let id = tabID(parts[1]) else { return nil }
         let fields = parts[0].split(separator: " ", omittingEmptySubsequences: false)
-        guard fields.count == 6 || fields.count == 7, fields[0] == "clear" || fields[0] == "drm",
+        guard (6...8).contains(fields.count), fields[0] == "clear" || fields[0] == "drm",
               let duration = Double(fields[1]),
               let source = String(fields[2]).removingPercentEncoding,
               let manifest = String(fields[3]).removingPercentEncoding,
               let page = String(fields[4]).removingPercentEncoding,
               let agent = String(fields[5]).removingPercentEncoding
         else { return nil }
+        let origin = fields.count == 8 ? String(fields[7]).removingPercentEncoding ?? "" : ""
         return MediaProbe(
             tabID: id, page: page, duration: duration > 0 ? duration : nil,
             source: source.isEmpty ? nil : source, manifest: manifest.isEmpty ? nil : manifest,
-            encrypted: fields[0] == "drm", userAgent: agent, isAd: fields.count == 7 && fields[6] == "ad"
+            encrypted: fields[0] == "drm", userAgent: agent, isAd: fields.count >= 7 && fields[6] == "ad",
+            origin: origin.isEmpty ? nil : origin
         )
     }
 
