@@ -246,39 +246,30 @@ struct ContentView: View {
             }
             // The host starts and the step runs over the video; in Default,
             // Load for one it has processed, from what it kept of it.
-            let loading = engine.isRunning && !dev.isPaused
+            let control = RunControl.primary(
+                isRunning: engine.isRunning, isPaused: dev.isPaused, hasJob: dev.job != nil, processed: processed
+            )
             HStack(spacing: 12) {
                 TabPicker()
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .task(id: isDev) {
                         if isDev { await dev.refreshProcessed() }
                     }
-                Button {
-                    if loading {
-                        dev.hold()
-                        // Incognito keeps the host, its job held in memory
-                        // there, for Start to go on with; quitting ends it.
-                        engine.stop(keepingHost: !isDev && dev.job != nil)
+                RunButtons(control: control, showsStop: engine.isRunning) {
+                    if control == .pause {
+                        dev.pause()
                     } else {
                         if !engine.isRunning { engine.start() }
                         dev.load()
                     }
-                } label: {
-                    Label(
-                        loading ? "Stop" : processed ? "Load" : "Start",
-                        systemImage: loading ? "stop.fill" : processed ? "tray.and.arrow.down.fill" : "play.fill"
-                    )
-                    .font(.headline)
-                    .frame(maxWidth: 240)
-                    .padding(.vertical, 4)
+                } onStop: {
+                    dev.hold()
+                    // Incognito keeps the host, its job held in memory
+                    // there, for Start to go on with; quitting ends it.
+                    engine.stop(keepingHost: !isDev && dev.job != nil)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .tint(loading ? .red : .green)
-                .keyboardShortcut(.return, modifiers: .command)
-                .help(loading ? "" : processed ? "Show this video's captions from what the host kept of it, making only what is missing" : "Fetch the Chrome video's audio and caption it")
-                // As wide as the picker, which keeps the button in the middle.
-                RunningStatus(items: dev.job?.running ?? [])
+                // As wide as the picker, which keeps the buttons in the middle.
+                RunningStatus(items: dev.job?.running ?? [], paused: control == .resume)
             }
         }
         .padding()

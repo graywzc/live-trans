@@ -213,14 +213,6 @@ final class DevPipeline {
         }
     }
 
-    /// Runs the step, or holds it: the host stops looking and goes on
-    /// fetching; taken up again, it goes on from where it was.
-    func toggle() {
-        isPaused.toggle()
-        lastProbe = .distantPast
-        Task { await tick() }
-    }
-
     /// Asks the host what it has processed.
     func refreshProcessed() async {
         guard let listed = await ProcessedVideo.list(host: AppSettings.serverConfig.sshHost) else { return }
@@ -244,6 +236,14 @@ final class DevPipeline {
     func load() {
         isPaused = false
         lastProbe = .distantPast
+        Task { await tick() }
+    }
+
+    /// Pause: the host holds the step where it is, the GPU idle, and goes
+    /// on fetching the audio; the session, its loaded models and the
+    /// captions stay, for Resume (`load`) to go on at once.
+    func pause() {
+        isPaused = true
         Task { await tick() }
     }
 
