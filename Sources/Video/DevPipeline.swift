@@ -182,6 +182,7 @@ final class DevPipeline {
     private var loop: Task<Void, Never>?
     private var isTicking = false
     private var lastProbe = Date.distantPast
+    private var lastPlayReport = Date.distantPast
     /// Pages the host could not fetch or run a step over, with the step:
     /// not tried again with that step until the app is relaunched. Another
     /// step may still work there (FireRedVAD fails where its files are
@@ -639,19 +640,28 @@ final class DevPipeline {
         self.speakers = speakers
     }
 
-    /// The video was moved to `moment`, by the bar, the timeline or in
-    /// Chrome: when that is past where the captions are made and the host
-    /// has its audio, the host makes them on from there, the speakers, the
-    /// cuts and the other recognizers following a section at a time as
-    /// from the start, and comes back for what they passed over after.
-    /// The fetch goes on as it was.
-    func seeked(to moment: VideoMoment) {
+    /// How often the host is told where the video is while it plays
+    /// where there are no captions, without having been moved there.
+    static let playReportInterval: TimeInterval = 3
+
+    /// The video is at `moment`: when no captions are made there yet, the
+    /// host makes them on from there right away (or as soon as it has the
+    /// audio, which it fetches as before), the speakers, the cuts and the
+    /// other recognizers following a section at a time as from the start,
+    /// and comes back for what they passed over after. Said at once when
+    /// the video was `moved` there, by the bar, the timeline or in
+    /// Chrome; otherwise every few seconds, so a video already far in
+    /// when the job began, or one the captions fell behind, is followed
+    /// too.
+    func played(at moment: VideoMoment, moved: Bool = false) {
         guard let job, isOnJob(moment), job.captions == "running", !isPaused,
               Self.isAhead(of: job, at: moment.seconds), let client = engine.client else { return }
+        guard moved || Date().timeIntervalSince(lastPlayReport) >= Self.playReportInterval else { return }
+        lastPlayReport = Date()
         Task {
             do {
                 guard try await client.jumpPrefetch(job: job.id, to: moment.seconds), self.job?.id == job.id else { return }
-                ActivityLog.tell("Captions go on from \(Self.clock(moment.seconds)), where the video was played;"
+                ActivityLog.tell("Captions go on from \(Self.clock(moment.seconds)), where the video is played;"
                     + " what they passed over comes after")
             } catch {
                 print("step jump: \(error.localizedDescription)")
@@ -659,10 +669,13 @@ final class DevPipeline {
         }
     }
 
-    /// Whether `seconds` of the job's video is in audio the host has, past
-    /// where the captions of the stretch it falls in are made.
+    /// Whether `seconds` of the job's video is past where the captions of
+    /// the stretch it falls in are made: in audio the host has, or in
+    /// audio still to come, which the host goes on from once it has it.
     nonisolated static func isAhead(of job: Job, at seconds: Double) -> Bool {
-        guard seconds < job.fetched - 1 else { return false }
+        guard seconds < job.fetched - 1 || job.state == "running" && seconds < (job.duration ?? .infinity) else {
+            return false
+        }
         let stretch = job.stretches.last { $0.start <= seconds }
         return seconds > (stretch?.ready ?? job.ready)
     }

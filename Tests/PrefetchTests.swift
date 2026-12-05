@@ -342,13 +342,20 @@ final class PrefetchTests: XCTestCase {
         XCTAssertTrue(Prefetcher.wasMoved(from: paused, at: at, to: moment(110), at: at + 10))
     }
 
-    func testOnlyAPlaceInTheFetchedAudioPastTheCaptionsIsAhead() {
+    func testAPlacePastTheCaptionsIsAheadFetchedYetOrNot() {
         var job = DevPipeline.Job(id: "j", tabID: 1, page: "u", step: .speechMean)
         job.fetched = 1800
         job.ready = 300
         XCTAssertFalse(DevPipeline.isAhead(of: job, at: 200), "captioned already")
         XCTAssertTrue(DevPipeline.isAhead(of: job, at: 900))
-        XCTAssertFalse(DevPipeline.isAhead(of: job, at: 1900), "not fetched yet")
+        // Not fetched yet: the host goes on from there once it is.
+        XCTAssertTrue(DevPipeline.isAhead(of: job, at: 1900))
+        job.duration = 1850
+        XCTAssertFalse(DevPipeline.isAhead(of: job, at: 1900), "past the end")
+        job.duration = nil
+        job.state = "done"
+        XCTAssertFalse(DevPipeline.isAhead(of: job, at: 1900), "no more audio to come")
+        job.state = "running"
         // Once played ahead into, each stretch by its own captions.
         job.stretches = [
             CaptionStretch(start: 0, end: 900, ready: 300, spoken: 0, cut: 0),

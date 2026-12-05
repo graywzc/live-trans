@@ -19,6 +19,8 @@ final class Prefetcher {
     /// Told where the video was moved to, by the bar or in Chrome, as soon
     /// as it is known.
     var onSeek: (@MainActor (VideoMoment) -> Void)?
+    /// Told where the video is each time it is asked, moved or not.
+    var onPlayhead: (@MainActor (VideoMoment) -> Void)?
 
     /// Where the video was when last asked, and when that was.
     private(set) var playhead: VideoMoment?
@@ -126,6 +128,8 @@ final class Prefetcher {
         if let before = playhead, before.tabID == moment.tabID, before.url == moment.url,
            Self.wasMoved(from: before, at: playheadAt, to: moment, at: asked) {
             onSeek?(moment)
+        } else {
+            onPlayhead?(moment)
         }
         playhead = moment
         playheadAt = asked

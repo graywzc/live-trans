@@ -938,9 +938,27 @@ def test_played_ahead_of_the_captions_they_go_on_from_there_and_come_back_for_wh
     assert status["captions"] == "done" and status["speakers"], status
 
 
-def test_the_video_played_past_the_audio_fetched_leaves_the_captions_where_they_are():
-    original = srv.JUMP_AHEAD, srv.JUMP_LEAD
-    srv.JUMP_AHEAD, srv.JUMP_LEAD = 2.0, 0.0
+def test_the_video_played_past_the_audio_fetched_they_go_on_from_there_once_it_is_fetched():
+    original = (srv.speech_stretches, srv.hear_pieces, srv.choose_batch, srv.run_devtool, srv.run_devtool_lines,
+                srv.translate_text, srv.sound_events, srv.DEV_CAPTIONS, srv.SECTION_SECONDS, srv.SECTION_TAIL,
+                srv.JUMP_AHEAD, srv.JUMP_LEAD)
+    batches = []
+
+    def heard(grid, audio, start, turns=None, within=None, **kwargs):
+        if not within:
+            batches.append(round(start, 2))
+        return [{"ja": "ことば", "en": "words", "start": round(a, 2), "end": round(b, 2)}
+                for a, b in grid.pieces(start, start + audio.size / srv.SAMPLE_RATE)]
+
+    srv.speech_stretches, srv.hear_pieces = (lambda audio, model=None: loud_stretches(audio)), heard
+    srv.choose_batch = lambda speech, length, more, capped=False: (2.0, "test") if length >= 2.0 else (
+        None if more else (length, "end of the audio"))
+    srv.run_devtool = lambda name, header, audio: {"segments": []} if name == "diarize" else _not_set_up(name, header, audio)
+    srv.run_devtool_lines = lambda name, header, audio, on_line: None
+    srv.translate_text = lambda ja: f"译:{ja}"
+    srv.sound_events = lambda audio: {"singing": [], "music": []}
+    srv.DEV_CAPTIONS, srv.SECTION_SECONDS, srv.SECTION_TAIL = True, 2.0, 0.5
+    srv.JUMP_AHEAD, srv.JUMP_LEAD = 0.5, 0.0
     samples = noise_and_silence([(1, False), (0.9, True), (0.1, False)] * 4 + [(1, False)])
     # A second of audio a second, as a video fetched at playback pace.
     job = srv.start_prefetch(slow_wav_file(samples, srv.SAMPLE_RATE * 2), "https://example.com/played-past",
@@ -949,11 +967,50 @@ def test_the_video_played_past_the_audio_fetched_leaves_the_captions_where_they_
         deadline = time.time() + 10
         while time.time() < deadline and job.fetched < 1:
             time.sleep(0.05)
+        # Not yet: the place is kept, the captions go on as they were.
         assert job.fetched < 6 and not job.jump(7.0)
-        assert job.jump_to is None and len(job.stretches) == 1
+        assert job.jump_to is None and job.play_at == 7.0 and len(job.stretches) == 1
+        # Said again every few seconds by the app: the same place, kept.
+        assert not job.jump(7.0) and job.play_at == 7.0
+        deadline = time.time() + 40
+        while time.time() < deadline and not (job.others_done and job.status()["speakers"]):
+            time.sleep(0.1)
+        status = job.status()
     finally:
         job.stop()
-        srv.JUMP_AHEAD, srv.JUMP_LEAD = original
+        (srv.speech_stretches, srv.hear_pieces, srv.choose_batch, srv.run_devtool, srv.run_devtool_lines,
+         srv.translate_text, srv.sound_events, srv.DEV_CAPTIONS, srv.SECTION_SECONDS, srv.SECTION_TAIL,
+         srv.JUMP_AHEAD, srv.JUMP_LEAD) = original
+    # Once the audio came to where the video was played, the captions went
+    # on from there, unasked, and came back for what they passed over.
+    assert job.play_at is None
+    assert [(s["start"], s["end"]) for s in status["stretches"]] == [(0.0, 7.0), (7.0, None)], status["stretches"]
+    assert 7.0 in batches and len(batches) == len(set(batches)), batches
+    assert [l["start"] for l in job.lines] == sorted(l["start"] for l in job.lines), job.lines
+    assert len({l["start"] for l in job.lines}) == len(job.lines), job.lines
+    assert status["captions"] == "done" and status["speakers"], status
+
+
+def test_played_back_in_a_stretch_left_for_another_its_captions_go_on_first():
+    job = srv.PrefetchJob.__new__(srv.PrefetchJob)
+    job.id, job.clock, job.offset = "t", None, 0.0
+    job.audio, job.audio_lock = np.zeros(srv.SAMPLE_RATE * 600, dtype=np.float32), threading.Lock()
+    job.captions_kept = job.heard_all = job.fetch_done = False
+    job.caption_error, job.state, job.stop_event = None, "running", threading.Event()
+    job.stretch_lock = threading.Lock()
+    first, ahead = srv.Stretch(0.0, 300.0), srv.Stretch(300.0)
+    first.ready, ahead.ready = 100.0, 400.0
+    job.stretches, job.focus = [first, ahead], ahead
+    job.jump_to = job.play_at = job.jump_refused = job.jumped_at = job.jumped_from = None
+    job.jump_made = job.jump_sent = False
+    # Just past the captions of the stretch being worked on: nothing to do.
+    assert not job.jump(405.0) and job.jump_to is None
+    # Just past those of the one left behind: it is worked on first.
+    assert job.jump(105.0)
+    job._take_jump()
+    assert job.focus is first and len(job.stretches) == 2
+    # Captioned already: nothing.
+    assert not job.jump(50.0) and not job.jump(350.0)
 
 
 def slow_wav_file(samples, rate):
