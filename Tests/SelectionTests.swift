@@ -60,6 +60,33 @@ final class JishoTests: XCTestCase {
         XCTAssertEqual(entries[1].tags, [])
     }
 
+    func testRecordingsAreReadOffTheSearchPage() {
+        let html = """
+            <div class="concept_light-status">
+            <audio id="audio_辛い:からい" preload="none"><source src="//cdn.example/audio/aa11.mp3" type="audio/mpeg"></source>\
+            <source src="//cdn.example/audio_ogg/aa11.ogg" type="audio/ogg"></source></audio>
+            <a class="concept_audio" data-id="audio_辛い:からい">Play audio</a>
+            <audio id="audio_辛い:つらい" preload="none">
+              <source src="https://cdn.example/audio/bb22.mp3" type="audio/mpeg"></source></audio>
+            <audio id="audio_塩:しお" preload="none"><source src="http://cdn.example/audio/cc33.mp3"></source></audio>
+            </div>
+            """
+        let recordings = Jisho.recordings(fromSearchPage: html)
+        XCTAssertEqual(recordings, [
+            "辛い:からい": URL(string: "https://cdn.example/audio/aa11.mp3")!,
+            "辛い:つらい": URL(string: "https://cdn.example/audio/bb22.mp3")!,
+        ], "by word and reading; nothing fetched in the clear")
+        XCTAssertEqual(Jisho.recordings(fromSearchPage: "<html></html>"), [:])
+
+        // An entry gets the recording of its own reading, or none.
+        let entries = Jisho.adding(recordings, to: [
+            DictionaryEntry(id: 0, headword: "辛い", reading: "つらい"),
+            DictionaryEntry(id: 1, headword: "辛い", reading: "からい"),
+            DictionaryEntry(id: 2, headword: "辛味", reading: "からみ"),
+        ])
+        XCTAssertEqual(entries.map(\.audio?.lastPathComponent), ["bb22.mp3", "aa11.mp3", nil])
+    }
+
     func testNoMoreThanTheFirstWords() throws {
         let word = #"{"japanese": [{"word": "語"}], "senses": [{"english_definitions": ["word"], "parts_of_speech": []}]}"#
         let json = #"{"data": ["# + Array(repeating: word, count: 9).joined(separator: ",") + "]}"

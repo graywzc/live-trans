@@ -21,6 +21,12 @@ struct DictionaryEntry: Equatable, Identifiable {
     var reading: String
     var tags: [String] = []
     var senses: [Sense] = []
+    /// jisho.org's recording of the word, for the words it has one of.
+    var audio: URL? = nil
+
+    /// What is said for the word when there is no recording: its reading,
+    /// since a voice may read the kanji as another word (辛い).
+    var spoken: String { reading.isEmpty ? headword : reading }
 }
 
 struct GrammarPoint: Equatable, Identifiable {

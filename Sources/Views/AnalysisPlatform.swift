@@ -38,6 +38,13 @@ struct SettingsButton: View {
     }
 }
 
+/// Where a word is heard: on what is being listened on, rather than the
+/// Mac's default output, which while the Mac's audio is captioned feeds
+/// the captions too.
+enum PronunciationOutput {
+    @MainActor static func deviceUID() -> String? { ClipPlayer.listeningDeviceUID() }
+}
+
 extension Image {
     init?(pasted: PastedImage) {
         guard let image = NSImage(data: pasted.jpeg) else { return nil }
