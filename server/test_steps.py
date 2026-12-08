@@ -1307,6 +1307,54 @@ def test_a_failed_fetch_falls_back_to_audio_kept_without_a_clock():
     srv.clear_dev_cache()
 
 
+def resetting(url, resets):
+    """A link that sends on to `url`, after resetting its first `resets`
+    connections; and the count of the connections made to it."""
+    import socket
+    import struct
+
+    front = socket.socket()
+    front.bind(("127.0.0.1", 0))
+    front.listen()
+    made = []
+
+    def serve():
+        while True:
+            connection, _ = front.accept()
+            made.append(connection)
+            if len(made) <= resets:
+                # Closed with nothing waited for: the other end gets a reset.
+                connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            else:
+                connection.recv(4096)
+                connection.sendall(f"HTTP/1.1 302 Found\r\nLocation: {url}\r\nContent-Length: 0\r\n"
+                                   "Connection: close\r\n\r\n".encode())
+            connection.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    return f"http://127.0.0.1:{front.getsockname()[1]}/clip", made
+
+
+def test_a_link_that_resets_the_first_connections_is_tried_again():
+    fresh_cache()
+    original = srv.speech_stretches
+    srv.speech_stretches = lambda audio, model=None: loud_stretches(audio)
+    try:
+        url = wav_file(noise_and_silence([(1, False), (1, True), (1, False)]))
+        link, made = resetting(url, 2)
+        job = srv.PrefetchJob(link, "https://example.com/reset-twice", {}, 3.0, step="speech")
+        wait_for(job, "done", seconds=20)
+        assert job.speech == [(1.0, 2.0)] and len(made) > 2, (job.speech, len(made))
+        # One that goes on resetting is given up on, and said.
+        link, made = resetting(url, 100)
+        job = srv.PrefetchJob(link, "https://example.com/reset-always", {}, 3.0, step="speech")
+        wait_for(job, "failed", seconds=20)
+        assert "Connection reset by peer" in job.error and len(made) > 1, (job.error, len(made))
+    finally:
+        srv.speech_stretches = original
+    srv.clear_dev_cache()
+
+
 def test_a_job_says_what_it_is_busy_with_right_now():
     fresh_cache()
     original = srv.speech_stretches, srv.run_devtool
