@@ -5,7 +5,7 @@ import SwiftUI
 /// speech, then the grammar. All of it can be selected and looked up in turn.
 /// An entry from jisho.org says so, and is in jisho.org's English; a verb or
 /// adjective in one offers jisho.org's inflection table, which is shown as
-/// a lookup of its own.
+/// a lookup of its own, and each word of one can be heard.
 /// Shared by the Mac's panel and the phone's sheet, through each app's
 /// `Palette` and `SelectableText`.
 struct LookupView: View {
@@ -36,7 +36,7 @@ struct LookupView: View {
             .foregroundStyle(.gray)
             ForEach(lookup.entries) { entry in
                 EntryView(
-                    entry: entry, fontSize: fontSize,
+                    entry: entry, fontSize: fontSize, isHeard: lookup.source == .jisho,
                     onShowInflections: lookup.source == .jisho ? onShowInflections : nil
                 )
             }
@@ -83,15 +83,39 @@ struct LookupView: View {
 private struct EntryView: View {
     let entry: DictionaryEntry
     let fontSize: CGFloat
+    /// The word can be heard: jisho.org's entries.
+    var isHeard = false
     var onShowInflections: ((DictionaryEntry) -> Void)?
+
+    private var pronouncer: Pronouncer { .shared }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            VStack(alignment: .leading, spacing: 0) {
-                if !entry.reading.isEmpty, entry.reading != entry.headword {
-                    SelectableText(entry.reading, size: fontSize * 0.8, color: Palette.lightGray)
+            HStack(alignment: .bottom, spacing: 8) {
+                VStack(alignment: .leading, spacing: 0) {
+                    if !entry.reading.isEmpty, entry.reading != entry.headword {
+                        SelectableText(entry.reading, size: fontSize * 0.8, color: Palette.lightGray)
+                    }
+                    SelectableText(entry.headword, size: fontSize * 1.7)
                 }
-                SelectableText(entry.headword, size: fontSize * 1.7)
+                if isHeard {
+                    Button {
+                        pronouncer.play(entry)
+                    } label: {
+                        Image(systemName: pronouncer.isPlaying(entry) ? "speaker.wave.2.fill" : "speaker.wave.2")
+                            .font(.system(size: fontSize * 0.9))
+                            .foregroundStyle(pronouncer.isPlaying(entry) ? Palette.orange : Palette.lightGray)
+                            .frame(width: fontSize * 1.6, height: fontSize * 1.5)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    // Level with the headword rather than under its descenders.
+                    .padding(.bottom, fontSize * 0.3)
+                    .help(entry.audio != nil
+                        ? "Hear jisho.org's recording of \(entry.headword)"
+                        : "Hear \(entry.headword) in the system's Japanese voice: jisho.org has no recording of it")
+                    .accessibilityLabel("Play \(entry.headword)")
+                }
             }
             if !entry.tags.isEmpty {
                 HStack(spacing: 6) {

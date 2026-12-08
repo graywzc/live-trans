@@ -31,6 +31,11 @@ struct SettingsButton: View {
     }
 }
 
+/// Where a word is heard: the phone has the one output.
+enum PronunciationOutput {
+    @MainActor static func deviceUID() -> String? { nil }
+}
+
 extension Image {
     init?(pasted: PastedImage) {
         guard let image = UIImage(data: pasted.jpeg) else { return nil }
