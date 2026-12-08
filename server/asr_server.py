@@ -2581,7 +2581,7 @@ class BundleFetch:
         header_lines = "".join(f"{k}: {v}\r\n" for k, v in self.headers.items())
         command = [
             _tool("ffmpeg"), "-nostdin", "-loglevel", "error", "-nostats",
-            "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
+            *HTTP_RETRIES,
             "-headers", header_lines, "-i", self.url,
             # The video and the sound, nothing else: an HLS stream carries
             # a timed-ID3 track an mp4 cannot hold. Copied, so the
@@ -2935,6 +2935,16 @@ def _tool(name):
         if os.access(candidate, os.X_OK):
             return candidate
     return name
+
+
+# ffmpeg's own second tries at a link: after a connection that breaks
+# partway, and after one that is reset or refused as it is made (a server
+# may drop the first connection and take the next). It waits 0, 1 and 3 s
+# between them and gives up after the fourth, 4 s in. A refusal the server
+# answers with (403, 404) is not tried again.
+HTTP_RETRIES = [
+    "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "5",
+]
 
 
 def resolve_media_url(url, page):
@@ -3961,7 +3971,7 @@ class PrefetchJob:
         header_lines = "".join(f"{k}: {v}\r\n" for k, v in self.headers.items())
         command = [
             _tool("ffmpeg"), "-nostdin", "-loglevel", "error",
-            "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
+            *HTTP_RETRIES,
             "-headers", header_lines,
             # Without -copyts a seek into an HLS stream can land at the start
             # of the segment the moment is in, up to a segment early, and the
