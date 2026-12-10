@@ -208,6 +208,36 @@ final class PrefetchTests: XCTestCase {
         XCTAssertTrue(DevPipeline.isAnotherVideo(probe(tab: 2, page: "https://example.tv/watch?v=1"), than: job))
     }
 
+    /// A page may play a clip before its video in the same player, and
+    /// nothing in it says so: the job begun over the clip is left when the
+    /// page goes on to another media of another length.
+    func testThePageGoingOnToAnotherMediaOfAnotherLengthIsAnotherVideo() {
+        let page = "https://example.tv/watch?v=1"
+        func probe(_ source: String?, _ duration: Double?) -> MediaProbe {
+            MediaProbe(
+                tabID: 1, page: page, duration: duration, source: source, manifest: nil, encrypted: false, userAgent: "ua"
+            )
+        }
+        let clip = "https://example.tv/clip.mp4", video = "https://example.tv/video.mp4"
+        var job = DevPipeline.Job(
+            id: "j", tabID: 1, page: page, step: .speechMean, duration: 20, media: clip, length: 20
+        )
+        XCTAssertFalse(DevPipeline.isAnotherVideo(probe(clip, 20), than: job), "the clip still playing")
+        XCTAssertTrue(DevPipeline.isAnotherVideo(probe(video, 1440), than: job), "the video after it")
+        XCTAssertFalse(DevPipeline.isAnotherVideo(probe(video, nil), than: job), "its length not known yet")
+        XCTAssertFalse(DevPipeline.isAnotherVideo(probe(clip, 1440), than: job), "the same media, grown")
+        XCTAssertFalse(DevPipeline.isAnotherVideo(probe(video, 20.5), than: job), "another link to the same length")
+        // The host had the page's video kept and gave the job its length:
+        // the job is that video's, with the clip playing and after it.
+        job.duration = 1440
+        XCTAssertFalse(DevPipeline.isAnotherVideo(probe(clip, 20), than: job))
+        XCTAssertFalse(DevPipeline.isAnotherVideo(probe(video, 1440), than: job))
+        // A job that began with no probe (a processed video opened from
+        // the list) stays through whatever its page plays first.
+        let opened = DevPipeline.Job(id: "k", tabID: 1, page: page, step: .speechMean, duration: 1440)
+        XCTAssertFalse(DevPipeline.isAnotherVideo(probe(clip, 20), than: opened))
+    }
+
     /// k2 reaches where its captions are made, the others the furthest
     /// caption each heard; once k2 is done, it and each other one that heard
     /// every caption reach the end.
