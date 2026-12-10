@@ -416,6 +416,29 @@ final class PrefetchTests: XCTestCase {
         XCTAssertEqual(engine.captions[1].heardBy, "nemo")
     }
 
+    /// The sentence being played is an early line, replaced as its batch
+    /// settles: the one in its place is the one being played at once, not
+    /// at the next look a quarter of a second on.
+    @MainActor
+    func testTheCaptionBeingPlayedIsFoundAgainAsSoonAsItIsReplaced() {
+        let engine = CaptionEngine()
+        let prefetch = Prefetcher(engine: engine, video: ChromeVideo())
+        engine.add([
+            CaptionPair(ja: "雨だね", en: "rain", start: 10, end: 12, heardBy: "k2", draft: true),
+        ], tabID: 1, url: "u")
+        prefetch.show(playhead: VideoMoment(tabID: 1, url: "u", seconds: 11, playing: false))
+        prefetch.followPlayhead()
+        let early = engine.captions[0].id
+        XCTAssertEqual(prefetch.playingCaptionID, early)
+
+        engine.add([
+            CaptionPair(ja: "", en: "", settles: [9, 13]),
+            CaptionPair(ja: "雨が降るね", en: "it rains", start: 10, end: 12, heardBy: "nemo"),
+        ], tabID: 1, url: "u")
+        XCTAssertNotEqual(engine.captions[0].id, early)
+        XCTAssertEqual(prefetch.playingCaptionID, engine.captions[0].id)
+    }
+
     /// The host's lines decode with what marks an early one.
     func testAnEarlyLineAndASettlingLineDecode() throws {
         let data = Data(#"[{"ja": "雨", "en": "rain", "start": 1, "end": 2, "heard_by": "k2", "draft": true}, {"ja": "", "en": "", "settles": [0, 3]}, {"ja": "雨", "en": "rain", "start": 1, "end": 2, "agreed": false}]"#.utf8)

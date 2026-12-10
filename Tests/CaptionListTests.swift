@@ -111,6 +111,87 @@ final class CaptionListTests: XCTestCase {
         XCTAssertEqual(try offset(), landed, accuracy: 20)
     }
 
+    func testCaptionsChangingAboveTheSentenceBeingPlayedLeaveTheListOnIt() throws {
+        add(40)
+        model.playingID = 10
+        settle()
+        // Where a sentence followed is kept: the middle, give or take what
+        // a lazy stack is out by (see above).
+        let middle = try XCTUnwrap(try playingRow())
+        XCTAssertEqual(middle, 150, accuracy: 20)
+
+        // Three early lines above it give way to eight settled ones: five
+        // more rows over the sentence, which stays where it is. Told by
+        // where its row is drawn: the offset that puts it there is the
+        // lazy stack's own reckoning of rows it has not laid out.
+        model.captions.replaceSubrange(3..<6, with: (100..<108).map(caption))
+        settle()
+        XCTAssertEqual(try XCTUnwrap(try playingRow(), "more rows above took the sentence out of sight"), middle, accuracy: 20)
+        XCTAssertFalse(try pillShows())
+        snapshot("list-changed-above")
+
+        // And back to fewer.
+        model.captions.replaceSubrange(3..<11, with: (200..<202).map(caption))
+        settle()
+        XCTAssertEqual(try XCTUnwrap(try playingRow(), "fewer rows above took the sentence out of sight"), middle, accuracy: 20)
+
+        // In sight just above it, too.
+        model.captions.replaceSubrange(3..<5, with: (300..<304).map(caption))
+        settle()
+        XCTAssertEqual(try XCTUnwrap(try playingRow(), "rows changing in sight took the sentence out of it"), middle, accuracy: 20)
+    }
+
+    func testTheSentenceBeingPlayedReplacedLeavesTheListOnTheOneInItsPlace() throws {
+        add(40)
+        model.playingID = 10
+        settle()
+        let middle = try XCTUnwrap(try playingRow())
+
+        // The early lines up to the one being played settle as three more
+        // rows than they were, the last of them the one played now.
+        model.captions.replaceSubrange(6..<11, with: (100..<108).map(caption))
+        model.playingID = 107
+        // Not glided to: it is there by the next time the list is drawn.
+        pump()
+        XCTAssertEqual(try XCTUnwrap(try playingRow(), "the sentence in its place is out of sight"), middle, accuracy: 20)
+        settle()
+        XCTAssertEqual(try XCTUnwrap(try playingRow()), middle, accuracy: 20)
+        XCTAssertFalse(try pillShows())
+    }
+
+    func testASentenceFarFromTheRowsInSightIsGoneStraightTo() throws {
+        // All of a video's captions land at once, as when it was captioned
+        // before: the stack has measured only the last few rows, and
+        // reckons the first sentence gone to to be among them. Then the
+        // video is moved about: each sentence it lands on is screens from
+        // the last, over rows never yet laid out.
+        add(60)
+        for id in [10, 45, 25, 5, 50] {
+            model.playingID = id
+            settle()
+            XCTAssertEqual(try XCTUnwrap(try playingRow(), "sentence \(id) is out of sight"), 150, accuracy: 20)
+        }
+        // The next one, in sight, is glided to as before.
+        model.playingID = 51
+        settle()
+        XCTAssertEqual(try XCTUnwrap(try playingRow()), 150, accuracy: 20)
+        XCTAssertFalse(try pillShows())
+    }
+
+    func testCaptionsChangingLeaveAListScrolledByHandWhereItWasPut() throws {
+        add(40)
+        model.playingID = 30
+        settle()
+        try scroll(by: 400)
+        let away = try offset()
+        XCTAssertTrue(try pillShows())
+
+        model.captions.replaceSubrange(33..<36, with: (100..<108).map(caption))
+        settle()
+        XCTAssertEqual(try offset(), away, accuracy: 20)
+        XCTAssertTrue(try pillShows())
+    }
+
     func testScrolledByHandItStaysUntilThePillIsPressed() throws {
         add(40)
         model.playingID = 10
@@ -202,10 +283,12 @@ final class CaptionListTests: XCTestCase {
 
     private func add(_ count: Int) {
         let first = model.captions.count
-        model.captions += (first..<first + count).map {
-            Caption(id: $0, japanese: "字幕 \($0)", ruby: [], english: "")
-        }
+        model.captions += (first..<first + count).map(caption)
         settle()
+    }
+
+    private func caption(_ id: Int) -> Caption {
+        Caption(id: id, japanese: "字幕 \(id)", ruby: [], english: "")
     }
 
     /// Long enough for a scroll's animation to end.
@@ -247,6 +330,21 @@ final class CaptionListTests: XCTestCase {
                 .usingColorSpace(.deviceRGB)
         )
         return color.brightnessComponent > 0.1 && color.saturationComponent < 0.1
+    }
+
+    /// How far down the window the middle of the row being played, the
+    /// green one, is drawn; nil with it out of sight.
+    private func playingRow() throws -> CGFloat? {
+        let view = try XCTUnwrap(window.contentView)
+        let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let scale = CGFloat(rep.pixelsWide) / view.bounds.width
+        let green = (0..<rep.pixelsHigh).filter { y in
+            guard let color = rep.colorAt(x: Int(300 * scale), y: y)?.usingColorSpace(.deviceRGB) else { return false }
+            return color.saturationComponent > 0.4 && (0.25...0.45).contains(color.hueComponent)
+        }
+        guard let top = green.first, let bottom = green.last else { return nil }
+        return CGFloat(top + bottom) / 2 / scale
     }
 
     /// Whether the splitter's line is drawn at a point from the window's

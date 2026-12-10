@@ -20,6 +20,8 @@ struct CaptionList<Row: View>: View {
 
     @State private var isFollowing = true
     @State private var onScreen = RowsOnScreen()
+    /// Puts the list on the sentence it was last sent to, once it is there.
+    @State private var landing: Task<Void, Never>?
 
     private static var bottom: String { "bottom" }
     private static var spacing: CGFloat { 18 }
@@ -99,24 +101,79 @@ struct CaptionList<Row: View>: View {
                 guard isFollowing, target == .end else { return }
                 proxy.scrollTo(Self.bottom, anchor: .bottom)
             }
+            // Captions change above the sentence being played too: early
+            // lines give way to settled ones of other heights, and ones
+            // missed land where they were said. The rows shift under the
+            // list, which is put back on its sentence at once. A sentence
+            // that was the last until now is brought up by the change of
+            // place below.
+            .onChange(of: captions) { old, _ in
+                guard isFollowing, case .caption(let id) = target, id != old.last?.id else { return }
+                proxy.scrollTo(id, anchor: .center)
+            }
             // The sentence the video has moved to, and also the one it is
             // still at when captions fetched ahead land under it: it was
             // the last and followed at the end, which they would take the
             // list along with.
-            .onChange(of: Place(playingID: playingID, target: target)) {
+            .onChange(of: Place(playingID: playingID, target: target)) { old, _ in
                 // With nothing playing any more the list stays where it is.
                 guard isFollowing, playingID != nil else { return }
-                show(target, in: proxy, over: 0.25)
+                // The sentence it was on is gone, replaced by the one it is
+                // on now: the video hasn't moved, and nor does the list
+                // glide.
+                if let was = old.playingID, !captions.contains(where: { $0.id == was }) {
+                    show(target, in: proxy, over: 0)
+                } else {
+                    show(target, in: proxy, over: 0.25)
+                }
             }
         }
     }
 
+    /// Glided to over `seconds` when it is a row in sight, or the end.
+    /// A sentence further off is jumped to: a lazy stack only reckons
+    /// where rows it has not laid out are, and a glide to one stops where
+    /// it was reckoned to be, on other sentences, and stays there.
     private func show(_ target: Target, in proxy: ScrollViewProxy, over seconds: Double) {
-        withAnimation(.easeOut(duration: seconds)) {
-            switch target {
-            case .caption(let id): proxy.scrollTo(id, anchor: .center)
-            case .end: proxy.scrollTo(Self.bottom, anchor: .bottom)
+        landing?.cancel()
+        switch target {
+        case .caption(let id):
+            let glides = seconds > 0 && onScreen.ids.contains(id)
+            withAnimation(glides ? .easeOut(duration: seconds) : nil) {
+                proxy.scrollTo(id, anchor: .center)
             }
+            landing = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(((glides ? seconds : 0) + 0.05) * 1_000_000_000))
+                await land(on: id, in: proxy)
+            }
+        case .end:
+            withAnimation(seconds > 0 ? .easeOut(duration: seconds) : nil) {
+                proxy.scrollTo(Self.bottom, anchor: .bottom)
+            }
+        }
+    }
+
+    /// Sees that the list got to the sentence it was sent to. A jump can
+    /// miss as a glide does: with many captions just landed and few rows
+    /// measured, the stack reckons a far row to be among the ones in
+    /// sight, and asked again says the same. Shown its first rows it
+    /// measures itself anew, and then finds the sentence.
+    @MainActor
+    private func land(on id: Int, in proxy: ScrollViewProxy) async {
+        for _ in 0..<3 {
+            // Another place asked for since has cancelled this one.
+            guard !Task.isCancelled, isFollowing else { return }
+            if onScreen.ids.contains(id) {
+                // To the middle, if it was only near.
+                proxy.scrollTo(id, anchor: .center)
+                return
+            }
+            guard let first = captions.first?.id else { return }
+            proxy.scrollTo(first, anchor: .top)
+            try? await Task.sleep(nanoseconds: 30_000_000)
+            guard !Task.isCancelled, isFollowing else { return }
+            proxy.scrollTo(id, anchor: .center)
+            try? await Task.sleep(nanoseconds: 50_000_000)
         }
     }
 }
