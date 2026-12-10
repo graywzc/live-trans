@@ -53,6 +53,9 @@ final class Prefetcher {
     init(engine: CaptionEngine, video: ChromeVideo) {
         self.engine = engine
         self.video = video
+        // In the same turn as the captions change, so that the list is
+        // never drawn following a sentence that is no longer there.
+        engine.onCaptionsPlaced = { [weak self] in self?.followPlayhead() }
     }
 
     func start() {

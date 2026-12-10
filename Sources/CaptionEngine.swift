@@ -23,6 +23,9 @@ final class CaptionEngine {
         }
     }
     private(set) var captions: [Caption] = []
+    /// Told when captions fetched ahead were put among the others, or early
+    /// ones among them replaced: the one being played may be another now.
+    @ObservationIgnored var onCaptionsPlaced: (@MainActor () -> Void)?
     private(set) var partialText = ""
     private(set) var inputLevel: Float = 0
     private(set) var speechThreshold: Float = 0
@@ -196,6 +199,7 @@ final class CaptionEngine {
             }
         }
         insert(pending, tabID: tabID, url: url)
+        onCaptionsPlaced?()
     }
 
     /// `captions` without the early ones of `url` whose middle lies in
@@ -489,6 +493,7 @@ final class CaptionEngine {
                     print(String(format: "utterance %d: %.1f s heard again", utterance, spoken))
                 }
                 captions = Self.merge(lines, into: captions, prompt: prompt ?? "")
+                onCaptionsPlaced?()
                 return
             } catch {
                 guard !Task.isCancelled else { return }
