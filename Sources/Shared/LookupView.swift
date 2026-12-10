@@ -5,7 +5,7 @@ import SwiftUI
 /// speech, then the grammar. All of it can be selected and looked up in turn.
 /// An entry from jisho.org says so, and is in jisho.org's English; a verb or
 /// adjective in one offers jisho.org's inflection table, which is shown as
-/// a lookup of its own, and each word of one can be heard.
+/// a lookup of its own. The word of any entry can be heard.
 /// Shared by the Mac's panel and the phone's sheet, through each app's
 /// `Palette` and `SelectableText`.
 struct LookupView: View {
@@ -36,7 +36,7 @@ struct LookupView: View {
             .foregroundStyle(.gray)
             ForEach(lookup.entries) { entry in
                 EntryView(
-                    entry: entry, fontSize: fontSize, isHeard: lookup.source == .jisho,
+                    entry: entry, fontSize: fontSize, isFromJisho: lookup.source == .jisho,
                     onShowInflections: lookup.source == .jisho ? onShowInflections : nil
                 )
             }
@@ -83,8 +83,9 @@ struct LookupView: View {
 private struct EntryView: View {
     let entry: DictionaryEntry
     let fontSize: CGFloat
-    /// The word can be heard: jisho.org's entries.
-    var isHeard = false
+    /// jisho.org's entry came with its recording, if jisho.org has one;
+    /// for one the LLM wrote, jisho.org is asked when the word is played.
+    var isFromJisho = false
     var onShowInflections: ((DictionaryEntry) -> Void)?
 
     private var pronouncer: Pronouncer { .shared }
@@ -98,9 +99,9 @@ private struct EntryView: View {
                     }
                     SelectableText(entry.headword, size: fontSize * 1.7)
                 }
-                if isHeard {
+                if !entry.headword.isEmpty {
                     Button {
-                        pronouncer.play(entry)
+                        pronouncer.play(entry, findingRecording: !isFromJisho)
                     } label: {
                         Image(systemName: pronouncer.isPlaying(entry) ? "speaker.wave.2.fill" : "speaker.wave.2")
                             .font(.system(size: fontSize * 0.9))
@@ -113,7 +114,9 @@ private struct EntryView: View {
                     .padding(.bottom, fontSize * 0.3)
                     .help(entry.audio != nil
                         ? "Hear jisho.org's recording of \(entry.headword)"
-                        : "Hear \(entry.headword) in the system's Japanese voice: jisho.org has no recording of it")
+                        : isFromJisho
+                        ? "Hear \(entry.headword) in the system's Japanese voice: jisho.org has no recording of it"
+                        : "Hear \(entry.headword): jisho.org's recording if it has one, or the system's Japanese voice")
                     .accessibilityLabel("Play \(entry.headword)")
                 }
             }

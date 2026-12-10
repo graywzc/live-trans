@@ -11,6 +11,9 @@ final class PronouncerTests: XCTestCase {
     private var started: [Data] = []
     private var spoken: [String] = []
     private var fetched: [URL] = []
+    private var found: [String] = []
+    /// What jisho.org's search page has, by word and reading.
+    private var onJisho: [String: URL] = [:]
 
     private func pronouncer(recording: Data?, speech: Data?, plays: Bool = true) -> Pronouncer {
         let pronouncer = Pronouncer()
@@ -19,6 +22,12 @@ final class PronouncerTests: XCTestCase {
     }
 
     private func stub(_ pronouncer: Pronouncer, recording: Data?, speech: Data?, plays: Bool = true) {
+        pronouncer.find = { [weak self] word in
+            await MainActor.run {
+                self?.found.append(word)
+                return self?.onJisho ?? [:]
+            }
+        }
         pronouncer.fetch = { [weak self] url in
             await MainActor.run { self?.fetched.append(url) }
             guard let recording else { throw URLError(.notConnectedToInternet) }
@@ -65,6 +74,7 @@ final class PronouncerTests: XCTestCase {
         pronouncer.play(unrecorded)
         try await settle { !started.isEmpty }
         XCTAssertEqual(fetched, [])
+        XCTAssertEqual(found, [], "jisho.org's own entry came with what jisho.org has")
         XCTAssertEqual(spoken, ["からみ"], "the reading: the kanji may be read as another word")
         XCTAssertEqual(started, [Data("voice".utf8)])
 
@@ -78,6 +88,31 @@ final class PronouncerTests: XCTestCase {
         try await settle { !started.isEmpty }
         XCTAssertEqual(fetched, [recorded.audio])
         XCTAssertEqual(spoken, ["からい"])
+        XCTAssertEqual(started, [Data("voice".utf8)])
+    }
+
+    /// The phone's entries, which the LLM wrote: jisho.org is asked for the
+    /// word's recording when it is played, and the reading picks it.
+    func testAnEntryNotFromJishoHasItsRecordingLookedFor() async throws {
+        onJisho = [
+            "辛い:からい": URL(string: "https://cdn.example/audio/aa11.mp3")!,
+            "辛い:つらい": URL(string: "https://cdn.example/audio/bb22.mp3")!,
+        ]
+        let pronouncer = pronouncer(recording: Data("mp3".utf8), speech: Data("voice".utf8))
+        pronouncer.play(DictionaryEntry(id: 0, headword: "辛い", reading: "つらい"), findingRecording: true)
+        try await settle { !started.isEmpty }
+        XCTAssertEqual(found, ["辛い"])
+        XCTAssertEqual(fetched.map(\.lastPathComponent), ["bb22.mp3"])
+        XCTAssertEqual(started, [Data("mp3".utf8)])
+        XCTAssertEqual(spoken, [])
+
+        // A word jisho.org has no recording of, or a reading it hasn't.
+        started = []
+        pronouncer.play(DictionaryEntry(id: 1, headword: "辛い", reading: "しんい"), findingRecording: true)
+        try await settle { !started.isEmpty }
+        XCTAssertEqual(found, ["辛い", "辛い"])
+        XCTAssertEqual(fetched.count, 1)
+        XCTAssertEqual(spoken, ["しんい"])
         XCTAssertEqual(started, [Data("voice".utf8)])
     }
 
@@ -117,19 +152,23 @@ final class PronouncerTests: XCTestCase {
     }
 
     /// The button in the entry, clicked where it is drawn: beside the
-    /// headword of a jisho.org entry, and of no other.
-    func testTheSpeakerBesideAJishoHeadwordPlaysIt() async throws {
+    /// headword, in jisho.org's entry and in one the LLM wrote.
+    func testTheSpeakerBesideAHeadwordPlaysIt() async throws {
         let shared = Pronouncer.shared
-        let (fetch, synthesize, start) = (shared.fetch, shared.synthesize, shared.start)
+        let (find, fetch, synthesize, start) = (shared.find, shared.fetch, shared.synthesize, shared.start)
         defer {
             shared.stop()
-            (shared.fetch, shared.synthesize, shared.start) = (fetch, synthesize, start)
+            (shared.find, shared.fetch, shared.synthesize, shared.start) = (find, fetch, synthesize, start)
         }
+        onJisho = ["辛い:からい": try XCTUnwrap(recorded.audio)]
         stub(shared, recording: Data("mp3".utf8), speech: Data("voice".utf8))
 
         for source in [Lookup.Source.jisho, .llm] {
             started = []
-            let lookup = Lookup(id: 0, text: "辛い", source: source, entries: [recorded])
+            found = []
+            // The LLM's entry is a word and its reading, no more.
+            let entry = source == .jisho ? recorded : DictionaryEntry(id: 0, headword: "辛い", reading: "からい")
+            let lookup = Lookup(id: 0, text: "辛い", source: source, entries: [entry])
             let view = LookupView(lookup: lookup, fontSize: 15, isLoading: false)
                 .padding()
                 .frame(width: SidePanelView.minWidth)
@@ -164,22 +203,18 @@ final class PronouncerTests: XCTestCase {
                     NSApp.sendEvent(next)
                 }
             }
-            if source == .jisho {
-                try await settle { !started.isEmpty }
-                XCTAssertEqual(started, [Data("mp3".utf8)])
-                XCTAssertTrue(shared.isPlaying(recorded))
-                if let dir = ProcessInfo.processInfo.environment["SNAPSHOT_DIR"],
-                   let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
-                    try await Task.sleep(nanoseconds: 200_000_000)
-                    hosting.cacheDisplay(in: hosting.bounds, to: rep)
-                    try rep.representation(using: .png, properties: [:])?
-                        .write(to: URL(fileURLWithPath: "\(dir)/lookup-jisho-playing.png"))
-                }
-                shared.stop()
-            } else {
+            try await settle { !started.isEmpty }
+            XCTAssertEqual(started, [Data("mp3".utf8)])
+            XCTAssertEqual(found, source == .jisho ? [] : ["辛い"])
+            XCTAssertTrue(shared.isPlaying(entry))
+            if source == .jisho, let dir = ProcessInfo.processInfo.environment["SNAPSHOT_DIR"],
+               let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
                 try await Task.sleep(nanoseconds: 200_000_000)
-                XCTAssertEqual(started, [], "an entry the LLM wrote has no button")
+                hosting.cacheDisplay(in: hosting.bounds, to: rep)
+                try rep.representation(using: .png, properties: [:])?
+                    .write(to: URL(fileURLWithPath: "\(dir)/lookup-jisho-playing.png"))
             }
+            shared.stop()
         }
     }
 }
