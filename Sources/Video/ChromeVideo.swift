@@ -28,9 +28,6 @@ final class ChromeVideo {
         case seek(VideoMoment, exact: Bool = false)
         /// To this many seconds in, playing on if it was playing.
         case scrub(to: Double)
-        /// Straight to the end, as if it had played through: how the site's
-        /// own pre-roll ad is skipped, its player going on to the episode.
-        case end
     }
 
     private(set) var state = State.unknown
@@ -370,8 +367,6 @@ struct MediaProbe: Equatable {
     /// Under DRM: nothing can be fetched.
     let encrypted: Bool
     let userAgent: String
-    /// The site's own pre-roll ad is playing, not the video.
-    var isAd = false
     /// The origin the video's page asks for it from, when it does so across
     /// origins (a `crossorigin` attribute on the element): Chrome then sends
     /// an Origin header, and a site may refuse a request without one.
@@ -495,10 +490,6 @@ enum ChromeScript {
                 + "const resume = () => { if (v.paused) v.play(); }; "
                 + "if (was) { if (v.seeking) { v.addEventListener('seeked', resume, { once: true }); } else { resume(); } } "
                 + "return was ? 'playing' : 'paused';"
-        case .end:
-            // Not paused first: a player waits for the ad's 'ended', and
-            // play() on an ended video would start it over.
-            "if (isFinite(v.duration) && v.duration > 0) v.currentTime = v.duration;"
         }
     }
 
@@ -542,14 +533,13 @@ enum ChromeScript {
 
     /// What the page's video is made of, so its audio can be fetched ahead
     /// of the viewer: "<clear|drm> <duration> <source> <manifest> <page>
-    /// <user agent> <ad|video> <origin>", the texts percent-encoded. The source is
+    /// <user agent> <origin>", the texts percent-encoded. The source is
     /// empty for a player that assembles the stream itself (a blob:), and
     /// the manifest is the last HLS or DASH playlist the video's frame
-    /// loaded, if any. "ad" when the video plays the pre-roll its frame's
-    /// player config names (`"vod":{"time":"<ad file>"`),
-    /// or a file named `preroll-video_…` should that config change. The
-    /// origin is that of the video's frame when the element has a
-    /// `crossorigin` attribute, and empty otherwise.
+    /// loaded, if any. The origin is that of the video's frame when the
+    /// element has a `crossorigin` attribute, and empty otherwise. Nothing
+    /// here tells a clip a page plays before its video (an ad) from the
+    /// video: see `DevPipeline.isAnotherVideo`.
     static let mediaProbeJavaScript = javaScript(
         "const src = v.currentSrc || v.src || ''; "
             // The player's own frame is the one that loaded the playlist.
@@ -558,17 +548,11 @@ enum ChromeScript {
             + "const isManifest = n => { const p = n.split('?')[0].toLowerCase(); "
             + "return p.endsWith('.m3u8') || p.endsWith('.mpd'); }; "
             + "const manifest = names.filter(isManifest).pop() || ''; "
-            + "const file = n => n.split('?')[0]; "
-            + "const config = [...v.ownerDocument.querySelectorAll('script')].map(e => e.textContent || '')"
-            + #".map(t => t.match(/"vod":\{"time":"([^"]+)"/)).find(m => m); "#
-            // The config is JSON, its slashes written "\/".
-            + #"const adFile = config ? file(config[1].replace(/\\\//g, '/')) : ''; "#
-            + #"const ad = src !== '' && (file(src) === adFile || /\/preroll-video_[^/]*$/.test(file(src))); "#
             + "const view = v.ownerDocument.defaultView || window; "
             + "const origin = v.crossOrigin != null && view.location ? view.location.origin || '' : ''; "
             + "return [v.mediaKeys ? 'drm' : 'clear', isFinite(v.duration) ? v.duration : 0, "
             + "encodeURIComponent(src.startsWith('blob:') ? '' : src), encodeURIComponent(manifest), "
-            + "encodeURIComponent(location.href), encodeURIComponent(navigator.userAgent), ad ? 'ad' : 'video', "
+            + "encodeURIComponent(location.href), encodeURIComponent(navigator.userAgent), "
             + "encodeURIComponent(origin)].join(' ');"
     )
 
@@ -577,18 +561,18 @@ enum ChromeScript {
         let parts = result.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
         guard parts.count >= 2, let id = tabID(parts[1]) else { return nil }
         let fields = parts[0].split(separator: " ", omittingEmptySubsequences: false)
-        guard (6...8).contains(fields.count), fields[0] == "clear" || fields[0] == "drm",
+        guard fields.count == 6 || fields.count == 7, fields[0] == "clear" || fields[0] == "drm",
               let duration = Double(fields[1]),
               let source = String(fields[2]).removingPercentEncoding,
               let manifest = String(fields[3]).removingPercentEncoding,
               let page = String(fields[4]).removingPercentEncoding,
               let agent = String(fields[5]).removingPercentEncoding
         else { return nil }
-        let origin = fields.count == 8 ? String(fields[7]).removingPercentEncoding ?? "" : ""
+        let origin = fields.count == 7 ? String(fields[6]).removingPercentEncoding ?? "" : ""
         return MediaProbe(
             tabID: id, page: page, duration: duration > 0 ? duration : nil,
             source: source.isEmpty ? nil : source, manifest: manifest.isEmpty ? nil : manifest,
-            encrypted: fields[0] == "drm", userAgent: agent, isAd: fields.count >= 7 && fields[6] == "ad",
+            encrypted: fields[0] == "drm", userAgent: agent,
             origin: origin.isEmpty ? nil : origin
         )
     }

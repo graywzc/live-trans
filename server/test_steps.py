@@ -1307,6 +1307,36 @@ def test_a_failed_fetch_falls_back_to_audio_kept_without_a_clock():
     srv.clear_dev_cache()
 
 
+def test_a_short_clip_kept_for_a_page_gives_way_to_the_longer_video():
+    # A page played a 2-second clip before its 6-second video, in the same
+    # player: the job begun over the clip kept it as the page's.
+    fresh_cache()
+    original = srv.speech_stretches
+    srv.speech_stretches = lambda audio, model=None: loud_stretches(audio)
+    try:
+        page = "https://example.com/watch/clip-first"
+        clip = wav_file(noise_and_silence([(1, True), (1, False)]))
+        video = wav_file(noise_and_silence([(2, False), (3, True), (1, False)]))
+        first = srv.PrefetchJob(clip, page, {}, 2.0, step="speech")
+        wait_for(first, "done")
+        assert first.speech == [(0.0, 1.0)] and first.cache.audio_seconds() == 2.0, first.speech
+        # The video's job is not given the clip's audio or what was found
+        # over it: the video is fetched, and kept in the clip's place.
+        second = srv.PrefetchJob(video, page, {}, 6.0, step="speech")
+        wait_for(second, "done")
+        assert not second.cached and second.speech == [(2.0, 5.0)], (second.cached, second.speech)
+        assert second.cache.audio_seconds() == 6.0
+        # Opened again with the clip playing first: the job is the kept
+        # video's, its length too, and the clip is not fetched over it.
+        again = srv.PrefetchJob(clip, page, {}, 2.0, step="speech")
+        wait_for(again, "done")
+        assert again.cached and again.duration == 6.0 and again.speech == [(2.0, 5.0)], (again.duration, again.speech)
+        assert again.cache.audio_seconds() == 6.0
+    finally:
+        srv.speech_stretches = original
+    srv.clear_dev_cache()
+
+
 def resetting(url, resets):
     """A link that sends on to `url`, after resetting its first `resets`
     connections; and the count of the connections made to it."""

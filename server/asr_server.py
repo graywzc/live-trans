@@ -2243,6 +2243,16 @@ STEP_VERSIONS = {
 }
 
 
+# A page may play something else before its video in the same player (an
+# ad, a trailer), and nothing in the page says which is which. What is kept
+# is kept by the page, so of two things a page played, one less than this
+# share of the other's length is taken not to be the video: audio kept of
+# it gives way to the longer one's (see PrefetchJob._fetch), a job begun
+# while it played takes the kept video's length, and it is not kept for
+# the phone as a video known to be longer.
+NOT_THE_VIDEO = 0.5
+
+
 class DevCache:
     """What dev mode keeps of one video: see DEV_CACHE_DIR."""
 
@@ -2706,7 +2716,7 @@ def start_bundle(job, title=None, url=None, duration=None):
     # here; and a copy that comes shorter fails the fetch (see _run).
     known = [x for x in (job.cache.audio_seconds(), lines[-1].get("end"), job.duration) if x]
     expected = max(known) if known else None
-    if url and duration and expected and duration < expected * 0.5:
+    if url and duration and expected and duration < expected * NOT_THE_VIDEO:
         return 409, {"error": f"the page is playing something {duration:.0f}s long, not the {expected:.0f}s video: "
                               "let the video itself play, then keep again"}
     media_duration = (duration if url else job.duration) or 0
@@ -3938,6 +3948,11 @@ class PrefetchJob:
         self.fetch_done = True
         if self.duration is None or self.duration <= 0:
             self.duration = duration or self.fetched
+        elif self.duration < self.fetched * NOT_THE_VIDEO:
+            # The job began while something shorter played on the page
+            # before the video (see NOT_THE_VIDEO): the length is the kept
+            # video's, not that one's.
+            self.duration = duration or self.fetched
         print(f"prefetch {self.id}: {self.fetched:.0f}s of audio from the cache", flush=True)
 
     def _fail_fetch(self, message):
@@ -3955,8 +3970,16 @@ class PrefetchJob:
 
     def _fetch(self):
         if self.cache and (kept := self.cache.load_audio()):
-            self._from_cache(kept)
-            return
+            seconds = kept[0].size / SAMPLE_RATE
+            if not (self.url and self.duration and seconds < self.duration * NOT_THE_VIDEO):
+                self._from_cache(kept)
+                return
+            # Kept of something that played on the page before the video
+            # (see NOT_THE_VIDEO): forgotten with all that was made of it,
+            # and the video fetched in its place.
+            print(f"prefetch {self.id}: the {seconds:.0f}s kept is not the {self.duration:.0f}s video; "
+                  "forgotten, fetching", flush=True)
+            clear_dev_cache(self.cache.page)
         with self.activity.doing("Audio download"):
             self._download()
 
