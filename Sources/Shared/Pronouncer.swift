@@ -3,7 +3,9 @@ import Observation
 
 /// Says a dictionary entry's word: jisho.org's recording of it where it has
 /// one, and otherwise the system's Japanese voice reading its kana. The
-/// recording is fetched when asked for and nothing of it is kept.
+/// recording is fetched when asked for and nothing of it is kept. An entry
+/// jisho.org didn't give, the phone's, has its recording looked for on
+/// jisho.org then too.
 @MainActor
 @Observable
 final class Pronouncer: NSObject, AVAudioPlayerDelegate {
@@ -12,6 +14,10 @@ final class Pronouncer: NSObject, AVAudioPlayerDelegate {
     /// The word being fetched or heard, as `key(of:)` has it.
     private(set) var playing: String?
 
+    /// jisho.org's recordings for a search, by word and reading.
+    @ObservationIgnored var find: (String) async -> [String: URL] = {
+        await Jisho.recordings(for: $0, session: URLSession(configuration: .ephemeral))
+    }
     /// The recording at an address.
     @ObservationIgnored var fetch: (URL) async throws -> Data = Pronouncer.download
     /// The text in the system's Japanese voice, as a WAV file; nil without
@@ -32,14 +38,21 @@ final class Pronouncer: NSObject, AVAudioPlayerDelegate {
         playing == Self.key(of: entry)
     }
 
-    /// Says the entry's word, in place of whatever was being said.
-    func play(_ entry: DictionaryEntry) {
+    /// Says the entry's word, in place of whatever was being said. With
+    /// `findingRecording`, an entry without a recording is one nobody has
+    /// asked jisho.org about yet.
+    func play(_ entry: DictionaryEntry, findingRecording: Bool = false) {
         stop()
         let key = Self.key(of: entry)
         playing = key
         task = Task {
             let device = PronunciationOutput.deviceUID()
-            if let url = entry.audio, let recording = try? await fetch(url), !Task.isCancelled,
+            var audio = entry.audio
+            if audio == nil, findingRecording {
+                audio = await find(entry.headword)[key]
+                guard !Task.isCancelled else { return }
+            }
+            if let url = audio, let recording = try? await fetch(url), !Task.isCancelled,
                start(self, recording, device) {
                 return
             }
