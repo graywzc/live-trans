@@ -150,7 +150,8 @@ extension Furigana {
     }
 }
 
-/// One caption's sentence taken apart, as far as it has got.
+/// One caption's sentence, or a part selected in one, taken apart, as far as
+/// it has got.
 struct Analysis: Equatable, Identifiable {
     enum Phase: Equatable {
         case running
@@ -162,9 +163,10 @@ struct Analysis: Equatable, Identifiable {
 
     /// Its place in the thread.
     let id: Int
-    let captionID: Int
+    /// The caption whose whole sentence this is; nil for a selection.
+    let captionID: Int?
     let sentence: String
-    /// The tokenizer's readings, the caption's.
+    /// The tokenizer's readings: the caption's, or the selection's own.
     let tokenizerRuby: [RubyToken]
     var chinese = ""
     var words: [AnalyzedWord] = []
