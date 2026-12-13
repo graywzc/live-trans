@@ -131,7 +131,7 @@ struct ContentView: View {
                 onType: !panel.isDev || caption.moment == nil ? nil : { dev.type($0, for: caption) }
             )
         }
-        .selectionActions(onLookUp: lookUp)
+        .selectionActions(onLookUp: lookUp, onAnalyze: analyze(selection:))
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             dev.refreshPicks()
         }
@@ -157,6 +157,11 @@ struct ContentView: View {
 
     private func analyze(_ caption: Caption) {
         analyzer.analyze(caption)
+        panel.show(.analysis)
+    }
+
+    private func analyze(selection text: String) {
+        analyzer.analyze(selection: text)
         panel.show(.analysis)
     }
 

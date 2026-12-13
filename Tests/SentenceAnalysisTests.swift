@@ -402,6 +402,38 @@ final class FollowUpTests: XCTestCase {
         XCTAssertFalse(analyzer.hasAnalyzed(Caption(id: 3, japanese: "次", ruby: [], english: "")))
     }
 
+    func testASelectionIsAnalyzedOnItsOwn() async throws {
+        try await analyze("最初の文", id: 1)
+        ScriptedServer.analyses.append(#"{"zh": "译文"}"#)
+        analyzer.analyze(selection: " 最初 \n")
+        try await settle()
+        XCTAssertEqual(analyzer.analyses.map(\.sentence), ["最初の文", "最初"])
+        XCTAssertEqual(analyzer.analyses.map(\.captionID), [1, nil])
+        XCTAssertEqual(analyzer.analyses.last?.phase, .done)
+        XCTAssertEqual(analyzer.revealed, SentenceAnalyzer.Reveal(id: 1, serial: 2))
+        XCTAssertTrue(try XCTUnwrap(contents(ofRequest: 1).last).contains("最初"))
+        XCTAssertFalse(try XCTUnwrap(contents(ofRequest: 1).last).contains("最初の文"), "only the selection is sent")
+
+        // The same text again is shown, not analyzed again.
+        analyzer.analyze(selection: "最初")
+        XCTAssertEqual(analyzer.revealed, SentenceAnalyzer.Reveal(id: 1, serial: 3))
+        XCTAssertFalse(analyzer.isBusy)
+        XCTAssertEqual(ScriptedServer.requests.count, 2)
+
+        analyzer.analyze(selection: "  ")
+        XCTAssertEqual(analyzer.analyses.count, 2)
+    }
+
+    func testASelectionOfAWholeSentenceLeavesItsCaptionUnmarked() async throws {
+        ScriptedServer.analyses.append(#"{"zh": "译文"}"#)
+        analyzer.analyze(selection: "最初")
+        try await settle()
+        XCTAssertFalse(analyzer.hasAnalyzed(Caption(id: 1, japanese: "最初", ruby: [], english: "")))
+        // The caption's own button adds the sentence as the caption's.
+        try await analyze("最初", id: 1)
+        XCTAssertEqual(analyzer.analyses.map(\.captionID), [nil, 1])
+    }
+
     func testAFailedSentenceIsAnalyzedAgainInItsPlace() async throws {
         analyzer.analyze(Caption(id: 1, japanese: "最初", ruby: [], english: ""))
         try await settle()

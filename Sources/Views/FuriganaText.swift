@@ -136,7 +136,8 @@ struct SelectedText {
 
 extension View {
     /// Floats a Jisho button over the text selected in any FuriganaText inside
-    /// this view, and a Grammar button beside it when there is `onGrammar`;
+    /// this view, an Analyze button beside it when there is `onAnalyze`, which
+    /// takes the selected text apart as a sentence is, and a Grammar button when there is `onGrammar`;
     /// `canAskGrammar` greys it out while a question can't be asked. A Quote
     /// button, when there is `onQuote`, takes the text into the next question. It belongs to the container and not to the text because it
     /// reaches outside its caption, where a row of a lazy stack is neither
@@ -144,6 +145,7 @@ extension View {
     func selectionActions(
         lookUpHelp: @escaping (String) -> String = { "Look up \($0) on jisho.org" },
         onLookUp: @escaping (String) -> Void,
+        onAnalyze: ((String) -> Void)? = nil,
         canAskGrammar: Bool = true,
         onGrammar: ((String) -> Void)? = nil,
         onQuote: ((String) -> Void)? = nil
@@ -157,7 +159,7 @@ extension View {
                         Color.clear.overlay(alignment: .topLeading) {
                             SelectionActions(
                                 text: selected.text, help: lookUpHelp(selected.text), onLookUp: onLookUp,
-                                canAskGrammar: canAskGrammar, onGrammar: onGrammar, onQuote: onQuote
+                                onAnalyze: onAnalyze, canAskGrammar: canAskGrammar, onGrammar: onGrammar, onQuote: onQuote
                             )
                                 .fixedSize()
                                 .alignmentGuide(.leading) { size in
@@ -181,6 +183,7 @@ private struct SelectionActions: View {
     let text: String
     let help: String
     let onLookUp: (String) -> Void
+    let onAnalyze: ((String) -> Void)?
     let canAskGrammar: Bool
     let onGrammar: ((String) -> Void)?
     let onQuote: ((String) -> Void)?
@@ -195,6 +198,17 @@ private struct SelectionActions: View {
                     .contentShape(Rectangle())
             }
             .help(help)
+            if let onAnalyze {
+                Divider()
+                    .frame(height: 12)
+                Button {
+                    onAnalyze(text)
+                } label: {
+                    Label("Analyze", systemImage: AnalysisView.symbol)
+                        .contentShape(Rectangle())
+                }
+                .help("Analyze \(text)")
+            }
             if let onGrammar {
                 Divider()
                     .frame(height: 12)

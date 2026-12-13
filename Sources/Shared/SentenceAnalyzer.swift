@@ -224,7 +224,20 @@ final class SentenceAnalyzer {
     /// Adds the caption's sentence to the thread, or, if it is there already,
     /// brings it into view, running it again if it didn't get anywhere.
     func analyze(_ caption: Caption) {
-        if let existing = analyses.first(where: { $0.captionID == caption.id }) {
+        analyze(caption.japanese, captionID: caption.id, ruby: caption.ruby) { $0.captionID == caption.id }
+    }
+
+    /// The same for a part of a caption, selected in it: taken apart on its
+    /// own, as a sentence is. The same text selected again is the same item,
+    /// whichever caption it was selected in.
+    func analyze(selection text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        analyze(text, captionID: nil, ruby: Furigana.annotate(text)) { $0.captionID == nil && $0.sentence == text }
+    }
+
+    private func analyze(_ sentence: String, captionID: Int?, ruby: [RubyToken], isSame: (Analysis) -> Bool) {
+        if let existing = analyses.first(where: isSame) {
             switch existing.phase {
             case .failed, .unconfigured: run(existing.id)
             case .running, .done: break
@@ -234,7 +247,7 @@ final class SentenceAnalyzer {
         }
         let id = nextID
         nextID += 1
-        analyses.append(Analysis(id: id, captionID: caption.id, sentence: caption.japanese, tokenizerRuby: caption.ruby))
+        analyses.append(Analysis(id: id, captionID: captionID, sentence: sentence, tokenizerRuby: ruby))
         reveal(id)
         run(id)
     }

@@ -11,7 +11,10 @@ final class SelectionInteractionTests: XCTestCase {
         var selection: Range<Int>?
         var lookedUp: [String] = []
         var grammar: [String] = []
+        var analyzed: [String] = []
         var quoted: [String] = []
+        /// The caption list's pill has Analyze; the analysis panel's doesn't.
+        var offersAnalyze = false
     }
 
     struct Host: View {
@@ -35,7 +38,8 @@ final class SelectionInteractionTests: XCTestCase {
                 .padding(.horizontal, 16)
             }
             .selectionActions(
-                onLookUp: { model.lookedUp.append($0) }, onGrammar: { model.grammar.append($0) },
+                onLookUp: { model.lookedUp.append($0) },
+                onAnalyze: model.offersAnalyze ? { model.analyzed.append($0) } : nil, onGrammar: { model.grammar.append($0) },
                 onQuote: { model.quoted.append($0) }
             )
             .foregroundStyle(.white)
@@ -106,6 +110,18 @@ final class SelectionInteractionTests: XCTestCase {
         // Between Jisho and Copy.
         click(x: 125, y: 44)
         XCTAssertEqual(model.grammar, ["学校"])
+        XCTAssertTrue(model.lookedUp.isEmpty)
+    }
+
+    func testAnalyzeButtonAnalyzesTheSelection() {
+        model.offersAnalyze = true
+        pump()
+        click(x: 110, y: 82, count: 2)
+        snapshot("analyze")
+        // Right after Jisho, where Grammar is without it.
+        click(x: 125, y: 44)
+        XCTAssertEqual(model.analyzed, ["学校"])
+        XCTAssertTrue(model.grammar.isEmpty)
         XCTAssertTrue(model.lookedUp.isEmpty)
     }
 
