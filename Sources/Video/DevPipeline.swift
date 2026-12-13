@@ -50,6 +50,9 @@ final class DevPipeline {
         /// Whether the host keeps what it makes of the video (Default), or
         /// nothing anywhere (Incognito).
         var keeps = true
+        /// What the page played when the job began, and how long that was.
+        var media: String?
+        var length: Double?
         /// How far the audio has come, from the video's start.
         var fetched = 0.0
         /// Up to where k2's captions are made from the video's start.
@@ -191,8 +194,6 @@ final class DevPipeline {
 
     private static func failure(_ page: String, _ step: Step) -> String { "\(step.rawValue) \(page)" }
 
-    /// The page whose pre-roll ad was last skipped, so it is told once.
-    private var skippedAdPage: String?
 
     /// Whether what the pipeline makes is kept: Default's, on the host, for
     /// Load, the phone and the picks; Incognito keeps nothing anywhere and
@@ -981,23 +982,16 @@ final class DevPipeline {
     }
 
     private func startJob(for probe: MediaProbe, client: ASRClient) async {
-        // The site's pre-roll ad, playing before the episode (as the next
-        // episode starts by itself): skipped to its end, so the player goes
-        // on to the episode, and the job waits for a probe that finds it.
-        if probe.isAd {
-            video.send(.end)
-            if skippedAdPage != probe.page {
-                skippedAdPage = probe.page
-                ActivityLog.tell("Skipping the site's ad before the video")
-            }
-            return
-        }
         let title = video.tabs.first { $0.id == probe.tabID }?.title
             ?? video.pinned.flatMap { $0.id == probe.tabID ? $0.title : nil }
         await startJob(
             url: probe.mediaURL, page: probe.page, headers: probe.fetchHeaders, duration: probe.duration, tabID: probe.tabID,
             title: title, client: client
         )
+        if job?.tabID == probe.tabID, job?.page == probe.page {
+            job?.media = probe.mediaURL
+            job?.length = probe.duration
+        }
     }
 
     private func startJob(
@@ -1045,10 +1039,18 @@ final class DevPipeline {
         }
     }
 
-    /// Whether `probe` is of another video than the job's: another tab, or
-    /// another page in its tab.
+    /// Whether `probe` is of another video than the job's: another tab,
+    /// another page in its tab, or the same page gone on to something else
+    /// in its player. A page may play a clip before its video (an ad), and
+    /// nothing in it says which is which, so the job that began over the
+    /// one is left when the page plays another media of another length.
+    /// Not when that length is the one the host gives the job: it had the
+    /// page's video kept, and the job has been that video's all along.
     nonisolated static func isAnotherVideo(_ probe: MediaProbe, than job: Job) -> Bool {
-        probe.tabID != job.tabID || probe.page != job.page
+        if probe.tabID != job.tabID || probe.page != job.page { return true }
+        guard let now = probe.duration, let began = job.length, probe.mediaURL != job.media else { return false }
+        let differs = { (other: Double) in abs(now - other) > max(2, 0.03 * max(now, other)) }
+        return differs(began) && differs(job.duration ?? began)
     }
 
     /// Stops the job and clears what it showed, its captions too, for
