@@ -3,8 +3,7 @@ import Observation
 import WebKit
 
 /// The web view behind the Jisho panel. It lives here rather than in the
-/// panel's view so that a lookup can be started before the panel exists, and
-/// so that closing the panel keeps the page and its history.
+/// panel's view so that closing the panel keeps the page and its history.
 @MainActor
 @Observable
 final class JishoBrowser {
@@ -18,12 +17,7 @@ final class JishoBrowser {
     @ObservationIgnored private(set) lazy var webView = makeWebView()
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
 
-    func search(_ text: String) {
-        guard let url = Jisho.searchURL(for: text) else { return }
-        webView.load(URLRequest(url: url))
-    }
-
-    /// For the Jisho tab opened before anything was looked up.
+    /// For the Jisho tab, which starts at jisho.org's own search box.
     func loadHomeIfBlank() {
         guard webView.url == nil, !webView.isLoading, let url = URL(string: "https://jisho.org") else { return }
         webView.load(URLRequest(url: url))

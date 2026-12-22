@@ -562,6 +562,37 @@ extension FollowUpTests {
         XCTAssertEqual(JishoStub.searched, ["甲", "乙", "丙"])
     }
 
+    /// A caption's Jisho button: the thread needs no sentence for it, and
+    /// what is selected in the entry is about the caption's, not about one
+    /// analyzed before.
+    func testACaptionsSelectionIsLookedUpInTheThreadWithItsOwnSentence() async throws {
+        JishoStub.results = ["甲": [Self.jishoEntry("甲")]]
+        analyzer.lookUpOnJisho(" \n", selectedIn: "甲の文")
+        XCTAssertTrue(analyzer.thread.isEmpty)
+        analyzer.lookUpOnJisho(" 甲\n", selectedIn: "甲の文")
+        XCTAssertEqual(analyzer.revealed?.id, 0)
+        try await settle()
+        XCTAssertEqual(JishoStub.searched, ["甲"])
+        XCTAssertEqual(analyzer.lookups[0].entries.map(\.headword), ["甲"])
+        XCTAssertTrue(ScriptedServer.requests.isEmpty)
+
+        try await analyze("最初", id: 1)
+        analyzer.lookUpOnJisho("乙", selectedIn: "乙の文")
+        try await settle()
+        analyzer.lookUpOnJisho("丙", under: 2)
+        try await settle()
+        analyzer.quote("beginning", under: 0)
+        XCTAssertEqual(analyzer.quote?.sentence, "甲の文")
+        XCTAssertEqual(analyzer.lookups.map(\.sentence), ["甲の文", "乙の文", "乙の文"])
+
+        // jisho.org's entry goes with the questions after it.
+        ScriptedServer.answers = ["回答"]
+        analyzer.ask("问题")
+        try await settle()
+        let request = try contents(ofRequest: 1).joined(separator: "\n")
+        XCTAssertTrue(request.contains(try XCTUnwrap(analyzer.lookups[0].reference)))
+    }
+
     func testWhatJishoDoesNotHaveStaysOutOfTheQuestions() async throws {
         try await analyze("最初", id: 1)
         analyzer.lookUpOnJisho("无")

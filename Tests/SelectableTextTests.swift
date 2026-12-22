@@ -30,7 +30,7 @@ final class SelectableTextTests: XCTestCase {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
             }
-            .selectionActions { model.lookedUp.append($0) }
+            .selectionActions { text, _ in model.lookedUp.append(text) }
             .foregroundStyle(.white)
             .frame(width: 400, height: 140)
             .background(Color.black)

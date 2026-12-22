@@ -394,6 +394,14 @@ final class SentenceAnalyzer {
         lookUpOnJisho(text, in: sentence(under: itemID) ?? text)
     }
 
+    /// The same for text selected in a caption, whose sentence may not be in
+    /// the thread, which may also be empty.
+    func lookUpOnJisho(_ text: String, selectedIn sentence: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        lookUpOnJisho(text, in: sentence)
+    }
+
     private func lookUpOnJisho(_ text: String, in sentence: String) {
         lookupTask?.cancel()
         let id = nextID
@@ -414,9 +422,12 @@ final class SentenceAnalyzer {
         }
     }
 
-    /// That of the analysis at or before the item, the newest without one.
+    /// A lookup's own, which may be of a caption that is not in the thread;
+    /// for another item, that of the analysis at or before it, the newest
+    /// without one.
     private func sentence(under itemID: Int?) -> String? {
-        (analyses.last { $0.id <= itemID ?? .max } ?? analyses.first)?.sentence
+        if let lookup = lookups.first(where: { $0.id == itemID }), !lookup.sentence.isEmpty { return lookup.sentence }
+        return (analyses.last { $0.id <= itemID ?? .max } ?? analyses.first)?.sentence
     }
 
     /// Have the LLM write an entry for `text` as said in `sentence`, with

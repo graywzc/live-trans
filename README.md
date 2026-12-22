@@ -283,8 +283,10 @@ adjust **Sensitivity** in Settings.
 
 To look a word up, select it in the Japanese line: drag across the characters,
 double-click a word, or triple-click the whole line. A **Jisho** button appears
-over the selection and opens [jisho.org](https://jisho.org) on that text in a
-panel on the right of the window, while the captions carry on beside it. Drag
+over the selection and adds [jisho.org](https://jisho.org)'s entry for that
+text to the **Analysis** thread in the panel on the right of the window, while
+the captions carry on beside it. Later questions in the thread go with the
+entry. The panel's **Jisho** tab is jisho.org itself, to search by hand. Drag
 the divider to resize the panel; ✕ or Esc closes it. Jisho copes with
 conjugated forms and short phrases, so the selection doesn't have to be a
 dictionary form. The button next to the Jisho one copies the selection.
@@ -300,13 +302,8 @@ appear as the model writes them.
 
 Anything in the panel can be selected: the sentence, the translation, a cell of
 the table, part of an answer. The **Jisho** button over the selection works
-here too, but the entry comes from the LLM instead of jisho.org and is added
-under the table: set out like a Jisho entry, in Chinese, with the word's
-dictionary form and reading, its meanings with an example each (本句 marks the
-one it has in this sentence), and the grammar in what was selected, such as the
-steps of a conjugation. It also explains what Jisho can't, like a grammar term
-in an answer, and an entry's own text can be looked up in turn. It is as
-reliable as the model is; jisho.org is a selection in a caption away.
+as it does in a caption: jisho.org's entry is added at the end of the thread,
+and an entry's own text can be looked up in turn.
 
 To ask more about the sentence (why は and not が, what else a word can mean,
 how to say it more politely), type in the field at the bottom of the panel and

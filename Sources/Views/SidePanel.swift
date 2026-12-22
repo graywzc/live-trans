@@ -162,7 +162,7 @@ struct SidePanelView: View {
         Button(action: analyzer.clear) {
             Image(systemName: "trash")
         }
-        .disabled(analyzer.analyses.isEmpty)
+        .disabled(analyzer.thread.isEmpty)
         .help("Clear the analyses, and start the questions over")
     }
 }
