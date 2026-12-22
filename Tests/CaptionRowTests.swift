@@ -12,6 +12,8 @@ final class CaptionRowTests: XCTestCase {
         var analyzed = 0
         var sought = 0
         var isCurrent = false
+        /// What a lookup of the selection would be said to be in.
+        var selectedIn: String?
     }
 
     struct Host: View {
@@ -28,6 +30,11 @@ final class CaptionRowTests: XCTestCase {
                 selection: $model.selection, onAnalyze: { model.analyzed += 1 },
                 onSeek: { model.sought += 1 }, isCurrent: model.isCurrent
             )
+            .overlayPreferenceValue(SelectedText.Key.self) { selected in
+                Color.clear
+                    .allowsHitTesting(false)
+                    .onChange(of: selected?.sentence) { _, sentence in model.selectedIn = sentence }
+            }
             .padding(16)
             .frame(width: 400, height: 140, alignment: .topLeading)
             .background(Color.black)
@@ -111,6 +118,13 @@ final class CaptionRowTests: XCTestCase {
         settle()
         XCTAssertEqual(model.sought, 3, "the space after the English")
         XCTAssertEqual(model.analyzed, 0)
+    }
+
+    func testASelectionInTheTranslationIsInTheJapaneseSentence() throws {
+        try hover()
+        click(CGPoint(x: 60, y: 107), clicks: 2)
+        settle()
+        XCTAssertEqual(model.selectedIn, "昨日は忙しくて、昼ご飯を食べられなかった。")
     }
 
     func testSelectingDoesNotPlay() throws {

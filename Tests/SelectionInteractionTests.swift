@@ -10,6 +10,8 @@ final class SelectionInteractionTests: XCTestCase {
     final class Model {
         var selection: Range<Int>?
         var lookedUp: [String] = []
+        /// The sentence each was selected in.
+        var lookedUpIn: [String?] = []
         var grammar: [String] = []
         var analyzed: [String] = []
         var quoted: [String] = []
@@ -38,7 +40,7 @@ final class SelectionInteractionTests: XCTestCase {
                 .padding(.horizontal, 16)
             }
             .selectionActions(
-                onLookUp: { model.lookedUp.append($0) },
+                onLookUp: { text, sentence in model.lookedUp.append(text); model.lookedUpIn.append(sentence) },
                 onAnalyze: model.offersAnalyze ? { model.analyzed.append($0) } : nil, onGrammar: { model.grammar.append($0) },
                 onQuote: { model.quoted.append($0) }
             )
@@ -102,6 +104,7 @@ final class SelectionInteractionTests: XCTestCase {
         // On "Jisho", at the pill's left end.
         click(x: 55, y: 44)
         XCTAssertEqual(model.lookedUp, ["学校"])
+        XCTAssertEqual(model.lookedUpIn, ["食べる、学校"])
     }
 
     func testGrammarButtonAsksAboutTheSelection() {

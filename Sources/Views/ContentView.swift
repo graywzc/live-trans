@@ -3,7 +3,6 @@ import WebKit
 
 struct ContentView: View {
     @Environment(CaptionEngine.self) private var engine
-    @Environment(JishoBrowser.self) private var jisho
     @Environment(SentenceAnalyzer.self) private var analyzer
     @Environment(SidePanel.self) private var panel
     @Environment(ChromeVideo.self) private var video
@@ -131,7 +130,7 @@ struct ContentView: View {
                 onType: !panel.isDev || caption.moment == nil ? nil : { dev.type($0, for: caption) }
             )
         }
-        .selectionActions(onLookUp: lookUp, onAnalyze: analyze(selection:))
+        .selectionActions(onLookUp: lookUp(_:in:), onAnalyze: analyze(selection:))
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             dev.refreshPicks()
         }
@@ -150,9 +149,11 @@ struct ContentView: View {
         }
     }
 
-    private func lookUp(_ text: String) {
-        jisho.search(text)
-        panel.show(.jisho)
+    /// As the analysis panel's own Jisho button does it: jisho.org's entry
+    /// goes into the thread, for later questions to go with.
+    private func lookUp(_ text: String, in sentence: String?) {
+        analyzer.lookUpOnJisho(text, selectedIn: sentence ?? text)
+        panel.show(.analysis)
     }
 
     private func analyze(_ caption: Caption) {
@@ -1018,6 +1019,12 @@ struct CaptionRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            // Selected in a translation, it is the Japanese translated that
+            // a lookup is for.
+            .transformPreference(SelectedText.Key.self) { selected in
+                guard selected != nil, selected?.sentence == nil else { return }
+                selected?.sentence = (typedPicked ?? translatingOther?.sentence ?? caption).japanese
+            }
             // Dimmed while it is k2's alone, before the three are weighed,
             // and for good where no two of them agreed.
             .opacity(caption.isTentative ? Self.tentativeOpacity : 1)

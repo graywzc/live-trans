@@ -221,17 +221,16 @@ struct AnalysisThread: View {
                         )
                     }
                 }
-                // The button a caption's selection gets, but jisho.org's
-                // entry comes back here rather than in the Jisho tab, so
-                // that later questions go with it: the LLM is told to rely
-                // on it rather than on its own idea of the word. Grammar
+                // The button a caption's selection gets: jisho.org's entry
+                // comes here rather than in the Jisho tab, so that later
+                // questions go with it: the LLM is told to rely on it
+                // rather than on its own idea of the word. Grammar
                 // asks about the selection as a question, so it can be asked
                 // about further; Quote puts it over the question field, for
                 // a question of one's own. All are about the sentence the
                 // selection is under.
                 .selectionActions(
-                    lookUpHelp: { "Look up \($0) on jisho.org, here in the thread" },
-                    onLookUp: { analyzer.lookUpOnJisho($0, under: item.id) },
+                    onLookUp: { text, _ in analyzer.lookUpOnJisho(text, under: item.id) },
                     canAskGrammar: analyzer.canAsk,
                     onGrammar: { analyzer.askAboutGrammar($0, under: item.id) },
                     onQuote: { analyzer.quote($0, under: item.id) }

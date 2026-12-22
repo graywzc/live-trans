@@ -51,7 +51,7 @@ struct FuriganaText: View {
                     Path { path in path.addRects(rects) }
                         .fill(Color(nsColor: .selectedTextBackgroundColor))
                         .anchorPreference(key: SelectedText.Key.self, value: .rect(actionsTarget(rects))) {
-                            SelectedText(text: map.text(in: selection), bounds: $0)
+                            SelectedText(text: map.text(in: selection), bounds: $0, sentence: tokens.map(\.base).joined())
                         }
                 }
             }
@@ -119,6 +119,9 @@ struct FuriganaText: View {
 struct SelectedText {
     let text: String
     let bounds: Anchor<CGRect>
+    /// The Japanese it was selected in. A translation doesn't know its own;
+    /// the caption it is under fills it in.
+    var sentence: String?
 
     static func copy(_ text: String) {
         NSPasteboard.general.clearContents()
@@ -136,15 +139,15 @@ struct SelectedText {
 
 extension View {
     /// Floats a Jisho button over the text selected in any FuriganaText inside
-    /// this view, an Analyze button beside it when there is `onAnalyze`, which
+    /// this view, whose `onLookUp` also gets the sentence the text is in,
+    /// where that is known; an Analyze button beside it when there is `onAnalyze`, which
     /// takes the selected text apart as a sentence is, and a Grammar button when there is `onGrammar`;
     /// `canAskGrammar` greys it out while a question can't be asked. A Quote
     /// button, when there is `onQuote`, takes the text into the next question. It belongs to the container and not to the text because it
     /// reaches outside its caption, where a row of a lazy stack is neither
     /// clickable nor safe from being drawn over by the next row.
     func selectionActions(
-        lookUpHelp: @escaping (String) -> String = { "Look up \($0) on jisho.org" },
-        onLookUp: @escaping (String) -> Void,
+        onLookUp: @escaping (_ text: String, _ sentence: String?) -> Void,
         onAnalyze: ((String) -> Void)? = nil,
         canAskGrammar: Bool = true,
         onGrammar: ((String) -> Void)? = nil,
@@ -158,7 +161,8 @@ extension View {
                     if rect.maxY > 0, rect.minY < proxy.size.height {
                         Color.clear.overlay(alignment: .topLeading) {
                             SelectionActions(
-                                text: selected.text, help: lookUpHelp(selected.text), onLookUp: onLookUp,
+                                text: selected.text,
+                                onLookUp: { onLookUp($0, selected.sentence) },
                                 onAnalyze: onAnalyze, canAskGrammar: canAskGrammar, onGrammar: onGrammar, onQuote: onQuote
                             )
                                 .fixedSize()
@@ -181,7 +185,6 @@ extension View {
 
 private struct SelectionActions: View {
     let text: String
-    let help: String
     let onLookUp: (String) -> Void
     let onAnalyze: ((String) -> Void)?
     let canAskGrammar: Bool
@@ -197,7 +200,7 @@ private struct SelectionActions: View {
                     // All of it clicks, not just the strokes of its glyphs.
                     .contentShape(Rectangle())
             }
-            .help(help)
+            .help("Look up \(text) on jisho.org, in the analysis thread")
             if let onAnalyze {
                 Divider()
                     .frame(height: 12)

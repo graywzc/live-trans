@@ -38,8 +38,7 @@ extension View {
     /// The Mac's Jisho, Grammar and Quote buttons over a selection, which the
     /// phone has no selection to put them over: the view as it is.
     func selectionActions(
-        lookUpHelp: @escaping (String) -> String = { _ in "" },
-        onLookUp: @escaping (String) -> Void,
+        onLookUp: @escaping (_ text: String, _ sentence: String?) -> Void,
         canAskGrammar: Bool = true,
         onGrammar: ((String) -> Void)? = nil,
         onQuote: ((String) -> Void)? = nil
