@@ -130,6 +130,8 @@ struct ContentView: View {
                 onType: !panel.isDev || caption.moment == nil ? nil : { dev.type($0, for: caption) }
             )
         }
+        // Another video's list starts out following it.
+        .id(dev.switches)
         .selectionActions(onLookUp: lookUp(_:in:), onAnalyze: analyze(selection:))
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             dev.refreshPicks()
@@ -173,6 +175,11 @@ struct ContentView: View {
             ContentUnavailableView(
                 "Can't caption", systemImage: "exclamationmark.triangle", description: Text(message)
             )
+        case .listening, .reconnecting where dev.job == nil && dev.isPaused:
+            ContentUnavailableView(
+                "Not captioned yet", systemImage: "captions.bubble",
+                description: Text("Press Start or Load below to caption this video.")
+            )
         case .listening, .reconnecting:
             ContentUnavailableView(
                 "Waiting for a video", systemImage: "waveform",
@@ -201,7 +208,9 @@ struct ContentView: View {
             // only has the host forget the video, for Start to make it.
             let running = engine.isRunning && engine.serverCanPrefetch && dev.job != nil
             let canRerun = isDev && (running || (!engine.isRunning && processed))
-            if canRerun || prefetch.playhead != nil {
+            // A processed video not opened yet is not the one in Chrome.
+            let playhead = dev.picked == nil ? prefetch.playhead : nil
+            if canRerun || playhead != nil {
                 HStack(spacing: 10) {
                     if canRerun {
                         // Dev mode: Load and Stop below run the step; this
@@ -224,7 +233,7 @@ struct ContentView: View {
                                 : "The host forgets what it kept of this video. Start then fetches and makes it all again.")
                         }
                     }
-                    if let playhead = prefetch.playhead {
+                    if let playhead {
                         VideoBar(
                             duration: dev.job?.duration ?? playhead.duration,
                             playhead: prefetch.position,
@@ -270,9 +279,9 @@ struct ContentView: View {
                     }
                 } onStop: {
                     dev.hold()
-                    // Incognito keeps the host, its job held in memory
+                    // Incognito keeps the host, its jobs held in memory
                     // there, for Start to go on with; quitting ends it.
-                    engine.stop(keepingHost: !isDev && dev.job != nil)
+                    engine.stop(keepingHost: !isDev && dev.hasJobs)
                 }
                 // As wide as the picker, which keeps the buttons in the middle.
                 RunningStatus(items: dev.job?.running ?? [], paused: control == .resume)
@@ -562,7 +571,7 @@ private struct TabPicker: View {
             .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.1)))
         }
         .buttonStyle(.plain)
-        .help("The video the app captions and controls: a Chrome tab, or one the host has processed. It stays on it until you choose another")
+        .help("The video the app captions and controls: a Chrome tab, or one the host has processed. It stays on it until you choose another, which pauses both")
         .popover(isPresented: $isOpen, arrowEdge: .top) {
             TabList { isOpen = false }
         }
@@ -593,8 +602,7 @@ private struct TabList: View {
                     title: "Find the video", detail: "The front tab of a Chrome window that has a video, kept from then on",
                     symbol: "sparkle.magnifyingglass", isChosen: video.pinned == nil && dev.picked == nil, isControlled: false
                 ) {
-                    dev.picked = nil
-                    video.pin(nil)
+                    dev.findVideo()
                 }
                 ForEach(windows.keys.sorted(), id: \.self) { window in
                     Divider().padding(.vertical, 4)
@@ -606,13 +614,13 @@ private struct TabList: View {
                         row(
                             title: tab.title.isEmpty ? tab.url : tab.title,
                             detail: Self.detail(tab, isControlled: video.controlled?.id == tab.id)
-                                + (panel.isDev && dev.isProcessed(tab.url) ? " · processed" : ""),
+                                + (panel.isDev && dev.isProcessed(tab.url) ? " · processed" : "")
+                                + (dev.isParked(tab.url) ? " · captioning held" : ""),
                             symbol: video.controlled?.id == tab.id ? "play.rectangle.fill" : "play.rectangle",
                             isChosen: dev.picked == nil && video.pinned?.id == tab.id,
                             isControlled: video.controlled?.id == tab.id
                         ) {
-                            dev.picked = nil
-                            video.pin(tab)
+                            dev.choose(tab)
                         }
                     }
                 }
@@ -627,7 +635,7 @@ private struct TabList: View {
                             title: video.label, detail: "Load opens it in Chrome",
                             symbol: "tray.and.arrow.down", isChosen: dev.picked?.id == video.id, isControlled: false
                         ) {
-                            dev.picked = video
+                            dev.choose(video)
                         }
                     }
                 }

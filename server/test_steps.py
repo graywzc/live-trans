@@ -1412,6 +1412,36 @@ def test_the_innermost_work_names_a_thread_s_activity_in_the_order_begun():
         assert activity.labels() == []
 
 
+def test_room_is_made_by_the_job_used_longest_ago_and_not_at_work():
+    class Job:
+        def __init__(self, id, state="running", paused=False, used=0.0):
+            self.id, self.state, self.used = id, state, used
+            self.page, self.paused, self.stopped = id, threading.Event(), False
+            if paused:
+                self.paused.set()
+
+        def stop(self):
+            self.stopped = True
+
+    original = dict(srv._jobs), srv.PrefetchJob, srv.PREFETCH_MAX_JOBS
+    srv.PrefetchJob = lambda *args, **kwargs: Job("new", used=9.0)
+    srv.PREFETCH_MAX_JOBS = 4
+    working, old, recent, over = (
+        Job("working", used=1.0), Job("old", paused=True, used=2.0),
+        Job("recent", paused=True, used=3.0), Job("over", state="stopped", used=8.0))
+    try:
+        srv._jobs.clear()
+        srv._jobs.update({j.id: j for j in (working, old, recent, over)})
+        srv.start_prefetch("u", "p", {}, None)
+        assert over.stopped and set(srv._jobs) == {"working", "old", "recent", "new"}, srv._jobs
+        srv.start_prefetch("u", "p", {}, None)
+        assert old.stopped and not working.stopped and not recent.stopped
+    finally:
+        srv._jobs.clear()
+        srv._jobs.update(original[0])
+        srv.PrefetchJob, srv.PREFETCH_MAX_JOBS = original[1:]
+
+
 if __name__ == "__main__":
     for name, test in list(globals().items()):
         if name.startswith("test_"):

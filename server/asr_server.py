@@ -3869,6 +3869,9 @@ class PrefetchJob:
         self.paused = threading.Event()
         self.process = None
         self.started = time.time()
+        # When the app last asked about it, or paused it or let it go on: of
+        # the videos the app holds, the one shown is asked about every second.
+        self.used = self.started
         # What it is busy with right now, for the app's status line.
         self.activity = Activity()
         threading.Thread(target=self._fetch, daemon=True).start()
@@ -4873,6 +4876,7 @@ class PrefetchJob:
         return lines
 
     def status(self, since=0):
+        self.used = time.time()
         with self.audio_lock:
             last = self.audio[-SAMPLE_RATE:]
         if self.jump_made and not self.jump_sent and any(
@@ -4972,15 +4976,29 @@ class PrefetchJob:
         return found
 
 
+def _worth_keeping(job):
+    """Orders the jobs for making room: those over first (stopped, failed),
+    then those held or done, then those at work; in each, the one the app
+    used longest ago. The app holds a job for each video it has gone over
+    from, and the one it shows may well be the oldest."""
+    if job.state in ("stopped", "failed"):
+        rank = 0
+    elif job.paused.is_set() or job.state == "done":
+        rank = 1
+    else:
+        rank = 2
+    return rank, job.used
+
+
 def start_prefetch(url, page, headers, duration, start=0.0, step=None, title=None, keep=True):
     with _jobs_lock:
         for job in _jobs.values():
             if job.page == page and job.state == "running":
                 job.retire()
         while len(_jobs) >= PREFETCH_MAX_JOBS:
-            oldest = min(_jobs.values(), key=lambda j: j.started)
-            oldest.stop()
-            del _jobs[oldest.id]
+            spare = min(_jobs.values(), key=_worth_keeping)
+            spare.stop()
+            del _jobs[spare.id]
         job = PrefetchJob(url, page, headers, duration, start, step=step, title=title, keep=keep)
         _jobs[job.id] = job
         return job

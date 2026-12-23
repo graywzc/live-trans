@@ -43,7 +43,7 @@ final class DevPipeline {
 
     struct Job: Equatable {
         let id: String
-        let tabID: Int
+        var tabID: Int
         let page: String
         let step: Step
         var duration: Double?
@@ -107,6 +107,43 @@ final class DevPipeline {
         var isEmpty: Bool { singing.isEmpty && music.isEmpty }
     }
 
+    /// A video gone over from, as it was left: its job held on the host, and
+    /// all that was shown of it, for going back to it. In memory only.
+    struct ParkedRun {
+        /// Nil once the host has let the job go; what it made still shows.
+        var job: Job?
+        var keeps = true
+        var captions: [Caption] = []
+        var speech: [ClosedRange<Double>] = []
+        var events = SoundEvents()
+        var reference: [ReferenceLine] = []
+        var referencePage: String?
+        var words: [HeardWord] = []
+        var speakers: [SpeakerTurn] = []
+        var others: [OtherHearing] = []
+        var picks: [Int: Pick] = [:]
+        var pickBook: PickBook?
+        var problem: String?
+        var selection: ClosedRange<Double>?
+        var cursor: Double?
+
+        /// The same run for the page open in the tab `id`.
+        func inTab(_ id: Int) -> ParkedRun {
+            var run = self
+            run.job?.tabID = id
+            run.captions = captions.map { caption in
+                guard let moment = caption.moment, moment.tabID != id else { return caption }
+                var caption = caption
+                caption.moment = VideoMoment(
+                    tabID: id, url: moment.url, seconds: moment.seconds, end: moment.end, rate: moment.rate,
+                    playing: moment.playing, duration: moment.duration
+                )
+                return caption
+            }
+            return run
+        }
+    }
+
     static let probeInterval: TimeInterval = 3
     static let pollInterval: TimeInterval = 1
 
@@ -146,7 +183,24 @@ final class DevPipeline {
     private(set) var processed: [ProcessedVideo] = []
     /// The one of them chosen under the captions, which Load opens in
     /// Chrome; nil for a Chrome tab.
-    var picked: ProcessedVideo?
+    private(set) var picked: ProcessedVideo?
+    /// The videos gone over from, by page.
+    private(set) var parked: [String: ParkedRun] = [:]
+    /// The page of the video shown, once one was started or chosen.
+    private(set) var shownPage: String?
+    /// Counts the times another video was gone over to: what was asked of
+    /// the host or of Chrome before the last is of another video.
+    private(set) var switches = 0
+    @ObservationIgnored private var switchedAt = Date.distantPast
+    /// The switch paused the video shown, so Start or Resume plays it on.
+    @ObservationIgnored private var playsOnStart = false
+    /// "Find the video" was chosen: the one it finds is gone over to as one
+    /// chosen by name is.
+    @ObservationIgnored private var isFinding = false
+    /// Told when another video is shown, with the page left and the new one.
+    @ObservationIgnored var onSwitch: (@MainActor (_ from: String, _ to: String) -> Void)?
+    /// Told the pages still to be had, for what is kept of others to go.
+    @ObservationIgnored var onPagesOpen: (@MainActor (Set<String>) -> Void)?
     /// The stretch of the video picked out on the timeline.
     var selection: ClosedRange<Double>?
     /// Where the pointer was put on the timeline by a click, for playing
@@ -228,7 +282,168 @@ final class DevPipeline {
     /// Nothing is offered once out of Default.
     func forgetProcessed() {
         processed = []
+        if picked != nil {
+            picked = nil
+            shownPage = nil
+        }
+    }
+
+    // MARK: Going over to another video
+
+    /// Whether the host holds a job, of the video shown or of one gone over
+    /// from: Incognito's Stop keeps the host for them.
+    var hasJobs: Bool { job != nil || parked.values.contains { $0.job != nil } }
+
+    /// Whether the video at `page` was started and then gone over from.
+    func isParked(_ page: String) -> Bool { parked[page]?.job != nil }
+
+    /// A tab chosen under the captions. Going over to it from another
+    /// video holds both: they are paused in Chrome, the host's work on the
+    /// one left waits, and nothing goes on or begins with the new one
+    /// until Resume or Start.
+    func choose(_ tab: ChromeScript.Tab) {
+        isFinding = false
+        let old = video.controlled?.id ?? job?.tabID
+        guard picked != nil || (old != nil && old != tab.id) else {
+            video.pin(tab)
+            return
+        }
+        show(page: tab.url, tabID: tab.id)
+        video.switchTo(tab, from: old)
+        playsOnStart = true
+    }
+
+    /// A processed video chosen: the same, with nothing in Chrome to show
+    /// until Load opens it.
+    func choose(_ processed: ProcessedVideo) {
+        guard picked?.id != processed.id else { return }
+        isFinding = false
+        let old = picked == nil ? video.controlled?.id ?? job?.tabID : nil
+        show(page: processed.page, tabID: nil)
+        picked = processed
+        if let old { video.pause(old) }
+    }
+
+    /// "Find the video" chosen: the tab is looked for again.
+    func findVideo() {
+        if picked != nil {
+            // Back from a processed video never opened.
+            show(page: video.controlled.map(page(of:)) ?? "", tabID: video.controlled?.id)
+        }
+        isFinding = job != nil
+        video.pin(nil)
+    }
+
+    private func page(of tab: ChromeScript.Tab) -> String {
+        if !tab.url.isEmpty { return tab.url }
+        return video.tabs.first { $0.id == tab.id }?.url ?? "tab \(tab.id)"
+    }
+
+    /// Puts away what is shown and shows the video at `page`, as it was
+    /// left if it was, and held either way.
+    private func show(page: String, tabID: Int?) {
+        let old = shownPage ?? video.controlled.map(self.page(of:)) ?? ""
+        player.stop()
+        if job != nil || !engine.captions.isEmpty || problem != nil {
+            var held = job
+            held?.running = []
+            parked[old] = ParkedRun(
+                job: held, keeps: job?.keeps ?? keeps(), captions: engine.captions, speech: speech, events: events,
+                reference: reference, referencePage: referencePage, words: words, speakers: speakers, others: others,
+                picks: picks, pickBook: pickBook, problem: problem, selection: selection, cursor: cursor
+            )
+        }
+        var run = ParkedRun()
+        if let kept = parked[page], kept.keeps == keeps() {
+            parked[page] = nil
+            run = tabID.map(kept.inTab) ?? kept
+        }
+        switches += 1
+        switchedAt = Date()
+        isPaused = true
+        playsOnStart = false
         picked = nil
+        shownPage = page
+        job = run.job
+        speech = run.speech
+        events = run.events
+        reference = run.reference
+        referencePage = run.referencePage
+        words = run.words
+        speakers = run.speakers
+        others = run.others
+        picks = run.picks
+        pickBook = run.pickBook
+        problem = run.problem
+        selection = run.selection
+        cursor = run.cursor
+        cursorArmed = false
+        playedFrom = nil
+        engine.show(run.captions)
+        // The step it was run with, or it would be run again with another.
+        if let ran = run.job?.step { step = ran }
+        lastProbe = .distantPast
+        onSwitch?(old, page)
+        refreshPicks()
+        Task { await tick() }
+    }
+
+    /// Changes the job `id`, whether it is of the video shown or, gone over
+    /// from meanwhile, among those parked.
+    private func change(_ id: String, _ change: (inout Job) -> Void) {
+        if job?.id == id {
+            change(&job!)
+        } else if let page = parked.first(where: { $0.value.job?.id == id })?.key {
+            change(&parked[page]!.job!)
+        }
+    }
+
+    /// Has the host hold the jobs gone over from, those not told so yet.
+    private func holdParked(client: ASRClient) async {
+        for held in parked.values.compactMap(\.job) where !held.paused {
+            do {
+                try await client.setPrefetch(job: held.id, paused: true)
+                // Gone back to and let go on meanwhile, tick says so next.
+                change(held.id) { $0.paused = true }
+            } catch let error as ASRClient.ClientError where error.isNoSuchJob {
+                forgetJob(held.id)
+            } catch {
+                print("step pause: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// The host has no such job any more: what it made still shows, and
+    /// Start makes the video's captions again.
+    private func forgetJob(_ id: String) {
+        if job?.id == id {
+            job = nil
+            isPaused = true
+            ActivityLog.tell("The host let this video go: Start makes its captions again")
+        } else if let page = parked.first(where: { $0.value.job?.id == id })?.key {
+            parked[page]?.job = nil
+        }
+    }
+
+    /// Lets go the videos gone over from that can't be gone back to: made
+    /// in the other mode, or, as Chrome's tabs were last listed since the
+    /// switch, open in none.
+    private func pruneParked() async {
+        var gone = parked.filter { $0.value.keeps != keeps() }.map(\.key)
+        if video.tabsAt > switchedAt {
+            let open = Set(video.tabs.map(\.url)).union(processed.map(\.page))
+            gone += parked.keys.filter { !open.contains($0) && !gone.contains($0) }
+            onPagesOpen?(open)
+        }
+        guard !gone.isEmpty else { return }
+        let jobs = gone.compactMap { parked.removeValue(forKey: $0)?.job?.id }
+        for id in jobs { await (engine.client ?? engine.heldClient)?.stopPrefetch(job: id) }
+        letGoIdleHost()
+    }
+
+    /// A host kept by Stop only for jobs that are gone now goes too.
+    private func letGoIdleHost() {
+        if !engine.isRunning, engine.isHoldingHost, !hasJobs { engine.stop() }
     }
 
     /// Dev mode's Start and Load: runs the step over the video, which takes
@@ -236,6 +451,10 @@ final class DevPipeline {
     /// makes only what is missing.
     func load() {
         isPaused = false
+        if playsOnStart {
+            playsOnStart = false
+            video.play()
+        }
         lastProbe = .distantPast
         Task { await tick() }
     }
@@ -277,7 +496,10 @@ final class DevPipeline {
                 ActivityLog.tell("Could not forget this video's cache: \(error.localizedDescription)")
                 return
             }
+            // Another video was gone over to meanwhile: not that one's.
+            guard job?.id == current.id else { return }
             await stopJob()
+            guard job == nil, shownPage == nil || shownPage == current.page else { return }
             engine.clear()
             speech = []
             events = SoundEvents()
@@ -694,17 +916,23 @@ final class DevPipeline {
         guard !isTicking else { return }
         isTicking = true
         defer { isTicking = false }
+        await pruneParked()
         guard engine.isRunning, engine.serverCanPrefetch, let client = engine.client else {
             // Incognito's Stop keeps the host, the job held there in memory
             // for Start to go on with, as Default's goes on from what the
             // host kept.
-            if let held = engine.heldClient, job?.keeps == false {
+            if let held = engine.heldClient, job?.keeps != true {
+                await holdParked(client: held)
                 await holdJob(client: held)
             } else {
+                // The host goes, and every job on it.
+                for page in parked.keys where parked[page]?.job != nil { parked[page]?.job = nil }
                 await stopJob()
             }
             return
         }
+        await holdParked(client: client)
+        let serial = switches
         guard let current = job else {
             guard !isPaused, Date().timeIntervalSince(lastProbe) >= Self.probeInterval else { return }
             lastProbe = Date()
@@ -712,21 +940,13 @@ final class DevPipeline {
                 await open(picked, client: client)
                 return
             }
-            guard let probe = await video.probeMedia() else { return }
+            guard let probe = await video.probeMedia(), serial == switches else { return }
             if let unfetchable = probe.problem {
                 problem = unfetchable
                 return
             }
             guard !failedPages.contains(Self.failure(probe.page, step)) else { return }
             await startJob(for: probe, client: client)
-            return
-        }
-        // Another video, while one is started or loaded: its job goes with
-        // its captions, and the new one's starts at once, which takes from
-        // the host's cache whatever was made of it before.
-        if let picked {
-            await leaveVideo()
-            await open(picked, client: client)
             return
         }
         // The other mode: what it shows goes, and the next tick starts the
@@ -738,10 +958,21 @@ final class DevPipeline {
         }
         if Date().timeIntervalSince(lastProbe) >= Self.probeInterval {
             lastProbe = Date()
-            if let probe = await video.probeMedia(), Self.isAnotherVideo(probe, than: current) {
+            let probe = await video.probeMedia()
+            if let probe, Self.isAnotherVideo(probe, than: current) {
                 guard job?.id == current.id else { return }
+                if probe.tabID != current.tabID {
+                    foundAnother(probe, than: current)
+                    return
+                }
+                // The same tab on another page, the next episode say: its
+                // job goes with its captions, and the new one's starts at
+                // once, unless held, which takes from the host's cache
+                // whatever was made of it before.
                 ActivityLog.tell("Another video: leaving the one before, and its captions")
+                shownPage = probe.page
                 await leaveVideo()
+                guard serial == switches, !isPaused else { return }
                 if let unfetchable = probe.problem {
                     problem = unfetchable
                     return
@@ -749,6 +980,8 @@ final class DevPipeline {
                 guard !failedPages.contains(Self.failure(probe.page, step)) else { return }
                 await startJob(for: probe, client: client)
                 return
+            } else if probe != nil {
+                isFinding = false
             }
         }
         if current.step != step {
@@ -767,7 +1000,6 @@ final class DevPipeline {
                 }
                 return
             }
-            await stopJob()
             speech = []
             events = SoundEvents()
             words = []
@@ -775,14 +1007,19 @@ final class DevPipeline {
             others = []
             forgetPicks()
             selection = nil
+            await stopJob()
             return
         }
         if current.paused != isPaused {
+            let paused = isPaused
             do {
-                try await client.setPrefetch(job: current.id, paused: isPaused)
-                if job?.id == current.id { job?.paused = isPaused }
+                try await client.setPrefetch(job: current.id, paused: paused)
+                change(current.id) { $0.paused = paused }
+            } catch let error as ASRClient.ClientError where error.isNoSuchJob {
+                forgetJob(current.id)
+                return
             } catch {
-                print("step \(isPaused ? "pause" : "resume"): \(error.localizedDescription)")
+                print("step \(paused ? "pause" : "resume"): \(error.localizedDescription)")
                 return
             }
         }
@@ -795,6 +1032,9 @@ final class DevPipeline {
                 engine.add(status.lines, tabID: current.tabID, url: current.page)
             }
             updated.seenLines = status.count
+            // At once: gone over from before the rest is in, the video is
+            // not given these again when it is gone back to.
+            job?.seenLines = status.count
             if let video = status.video, pickBook?.video != video {
                 openPicks(of: video)
             }
@@ -803,6 +1043,7 @@ final class DevPipeline {
                 if captions == "done" {
                     ActivityLog.tell("Step \(current.step.title): \(status.count) captions, the whole video")
                     await refreshProcessed()
+                    guard job?.id == current.id else { return }
                 } else if captions.hasPrefix("failed") {
                     ActivityLog.tell("Step \(current.step.title): captions \(captions)")
                     // Said under the captions too: they stop there, which
@@ -864,6 +1105,8 @@ final class DevPipeline {
                 failedPages.insert(Self.failure(current.page, current.step))
                 job = nil
             }
+        } catch let error as ASRClient.ClientError where error.isNoSuchJob {
+            forgetJob(current.id)
         } catch {
             print("step status: \(error.localizedDescription)")
         }
@@ -967,13 +1210,18 @@ final class DevPipeline {
     /// A processed video opened in Chrome and its job started: the host
     /// has its audio, so the page need not give a way to it.
     private func open(_ picked: ProcessedVideo, client: ASRClient) async {
+        let serial = switches
+        let opened = await video.open(picked)
+        // Another video chosen meanwhile: the tab is left as it is.
+        guard serial == switches else { return }
         self.picked = nil
-        guard let tab = await video.open(picked) else {
+        guard let tab = opened else {
             ActivityLog.tell("Could not open the video in Chrome")
             problem = "Chrome could not open this video."
             isPaused = true
             return
         }
+        video.pin(tab)
         await startJob(
             url: nil, page: picked.page, headers: [:], duration: picked.duration, tabID: tab.id, title: picked.title,
             client: client
@@ -992,6 +1240,13 @@ final class DevPipeline {
             }
             return
         }
+        // Come upon again, a video gone over from goes on.
+        if let kept = parked[probe.page], kept.job != nil, kept.keeps == keeps() {
+            let wasPaused = isPaused
+            show(page: probe.page, tabID: probe.tabID)
+            isPaused = wasPaused
+            return
+        }
         let title = video.tabs.first { $0.id == probe.tabID }?.title
             ?? video.pinned.flatMap { $0.id == probe.tabID ? $0.title : nil }
         await startJob(
@@ -1006,26 +1261,29 @@ final class DevPipeline {
     ) async {
         let step = step
         let keeps = keeps()
+        let serial = switches
         do {
             let id = try await client.startPrefetch(
                 url: url, page: page, headers: headers, duration: duration, start: 0, step: step.rawValue,
                 title: keeps ? title : nil, keep: keeps
             )
-            job = Job(id: id, tabID: tabID, page: page, step: step, duration: duration, keeps: keeps)
+            let started = Job(id: id, tabID: tabID, page: page, step: step, duration: duration, keeps: keeps)
+            guard serial == switches else {
+                // Another video chosen while the host was asked: this one
+                // is held, to go back to; or, gone back to already, shown.
+                if shownPage == page, job == nil, keeps == self.keeps() {
+                    job = started
+                } else {
+                    parked[page] = ParkedRun(job: started, keeps: keeps)
+                }
+                return
+            }
+            job = started
+            parked[page] = nil
+            shownPage = page
             problem = nil
             // The list shows this step's captions alone.
             engine.clear()
-            if !keeps {
-                // Incognito asks the host for nothing it keeps.
-                reference = []
-                referencePage = nil
-            } else if referencePage != page {
-                referencePage = page
-                reference = await client.reference(page: page)
-                if !reference.isEmpty {
-                    ActivityLog.tell("\(reference.count) official subtitle lines to set beside the captions")
-                }
-            }
             speech = []
             events = SoundEvents()
             words = []
@@ -1038,10 +1296,44 @@ final class DevPipeline {
             let length = duration.map { ", \(Self.clock($0)) long" } ?? ""
             ActivityLog.tell("Step \(step.title): fetching the whole video\(length), from its start")
             print("step \(step.rawValue) \(id): \(url ?? page)")
+            // Incognito asks the host for nothing it keeps.
+            guard !keeps || referencePage != page else { return }
+            reference = []
+            referencePage = nil
+            guard keeps else { return }
+            let lines = await client.reference(page: page)
+            if job?.id == id {
+                reference = lines
+                referencePage = page
+            } else if parked[page]?.job?.id == id {
+                parked[page]?.reference = lines
+                parked[page]?.referencePage = page
+            }
+            if !lines.isEmpty {
+                ActivityLog.tell("\(lines.count) official subtitle lines to set beside the captions")
+            }
         } catch {
+            guard serial == switches else { return }
             ActivityLog.tell("Step \(step.title) could not start: \(error.localizedDescription)")
             problem = "The host couldn't start fetching this video: \(error.localizedDescription)"
             failedPages.insert(Self.failure(page, step))
+        }
+    }
+
+    /// The tab looked for again came out another than the job's. Chosen
+    /// with "Find the video", it is gone over to as one chosen by name is;
+    /// found because the job's tab was closed, it is started at once,
+    /// unless captioning is held, and nothing is touched in Chrome.
+    private func foundAnother(_ probe: MediaProbe, than current: Job) {
+        let chosen = isFinding, wasPaused = isPaused
+        isFinding = false
+        let title = video.tabs.first { $0.id == probe.tabID }?.title ?? probe.page
+        show(page: probe.page, tabID: probe.tabID)
+        if chosen {
+            video.switchTo(ChromeScript.Tab(id: probe.tabID, title: title, url: probe.page), from: current.tabID)
+            playsOnStart = true
+        } else {
+            isPaused = wasPaused
         }
     }
 
@@ -1054,7 +1346,8 @@ final class DevPipeline {
     /// Stops the job and clears what it showed, its captions too, for
     /// another video to take its place.
     private func leaveVideo() async {
-        await stopJob()
+        // The job last, as the host is waited for: another video may be
+        // shown by the time it answers.
         engine.clear()
         problem = nil
         speech = []
@@ -1066,6 +1359,7 @@ final class DevPipeline {
         selection = nil
         cursor = nil
         cursorArmed = false
+        await stopJob()
     }
 
     /// Holds the job on the host, the server kept by Stop: the work waits,
@@ -1089,8 +1383,7 @@ final class DevPipeline {
         self.job = nil
         player.stop()
         await (engine.client ?? engine.heldClient)?.stopPrefetch(job: job.id)
-        // A host kept only for this job is let go with it.
-        if !engine.isRunning, engine.isHoldingHost { engine.stop() }
+        letGoIdleHost()
     }
 
     /// The official subtitle lines matched to `caption`, joined, or nil.
@@ -1194,7 +1487,14 @@ final class DevPipeline {
             host: engine.client?.baseURL, video: video, language: AppSettings.serverConfig.target.rawValue
         )
         let book = PickBook(video: video, client: client)
-        book.onChange = { [weak self] in self?.picks = $0 }
+        book.onChange = { [weak self, weak book] picks in
+            guard let self else { return }
+            if pickBook === book {
+                self.picks = picks
+            } else if let page = parked.first(where: { $0.value.pickBook === book })?.key {
+                parked[page]?.picks = picks
+            }
+        }
         pickBook = book
         picks = [:]
         Task { await book.refresh() }
