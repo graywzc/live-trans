@@ -384,13 +384,14 @@ In Default the menu at the bottom left lists the Chrome tabs with a video and
 the videos the host has processed. The button reads **Load** for one of those,
 which opens a video not in a tab in Chrome and shows its captions from what
 the host kept, and **Start** for any other. Incognito lists the tabs alone.
-In either mode, choosing another video in the menu goes over to it and holds
-both: the two are paused in Chrome, the new one's tab is brought to the front
-of its window (Chrome itself is not), and the host stops work on the one left
-once the piece it is at is done. Everything in the window is then the new
+In either mode, choosing another video in the menu goes over to it: the two
+are paused in Chrome, the new one's tab is brought to the front of its window
+(Chrome itself is not), and the host stops work on the one left once the
+piece it is at is done. Everything in the window is then the new
 video's: captions, timeline, picks, the analyses and the Jisho page. One
-started before is as it was left, and **Resume** goes on with it; any other
-waits for **Start** (or Load). Either plays the video on too. The videos left
+started before is as it was left, and the host goes on with it at once, also
+if it was paused by hand; any other waits for **Start** (or Load), which
+plays the video on too. After Stop nothing goes on until Start. The videos left
 are marked "captioning held" in the menu, their audio still being fetched.
 They are held in memory, on the Mac and the host, until the app quits, the
 mode is changed, or their tab is closed or goes to another page. The host
