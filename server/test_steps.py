@@ -828,7 +828,7 @@ def test_a_long_video_s_speaker_cuts_and_other_recognizers_go_a_section_at_a_tim
 
     srv.speech_stretches, srv.hear_pieces = (lambda audio, model=None: loud_stretches(audio)), heard
     # Batches of two seconds, each ending in a silence.
-    srv.choose_batch = lambda speech, length, more, capped=False: (2.0, "test") if length >= 2.0 else (
+    srv.choose_batch = lambda speech, length, more, capped=False, enough=None: (2.0, "test") if length >= 2.0 else (
         None if more else (length, "end of the audio"))
     srv.run_devtool, srv.run_devtool_lines = tool, other
     srv.translate_text = lambda ja: f"译:{ja}"
@@ -892,7 +892,7 @@ def test_played_ahead_of_the_captions_they_go_on_from_there_and_come_back_for_wh
         return {"segments": []}
 
     srv.speech_stretches, srv.hear_pieces = (lambda audio, model=None: loud_stretches(audio)), heard
-    srv.choose_batch = lambda speech, length, more, capped=False: (2.0, "test") if length >= 2.0 else (
+    srv.choose_batch = lambda speech, length, more, capped=False, enough=None: (2.0, "test") if length >= 2.0 else (
         None if more else (length, "end of the audio"))
     srv.run_devtool = tool
     srv.run_devtool_lines = lambda name, header, audio, on_line: None
@@ -951,7 +951,7 @@ def test_the_video_played_past_the_audio_fetched_they_go_on_from_there_once_it_i
                 for a, b in grid.pieces(start, start + audio.size / srv.SAMPLE_RATE)]
 
     srv.speech_stretches, srv.hear_pieces = (lambda audio, model=None: loud_stretches(audio)), heard
-    srv.choose_batch = lambda speech, length, more, capped=False: (2.0, "test") if length >= 2.0 else (
+    srv.choose_batch = lambda speech, length, more, capped=False, enough=None: (2.0, "test") if length >= 2.0 else (
         None if more else (length, "end of the audio"))
     srv.run_devtool = lambda name, header, audio: {"segments": []} if name == "diarize" else _not_set_up(name, header, audio)
     srv.run_devtool_lines = lambda name, header, audio, on_line: None
@@ -1009,6 +1009,8 @@ def test_played_back_in_a_stretch_left_for_another_its_captions_go_on_first():
     assert job.jump(105.0)
     job._take_jump()
     assert job.focus is first and len(job.stretches) == 2
+    # Its next batch is a small one, for its captions to come soon.
+    assert first.enough == srv.JUMP_SPEECH and ahead.enough == srv.PREFETCH_SPEECH
     # Captioned already: nothing.
     assert not job.jump(50.0) and not job.jump(350.0)
 
@@ -1075,7 +1077,7 @@ def speakers_of_a_long_video(url, diarize):
         return diarize(job, audio)
 
     srv.speech_stretches, srv.hear_pieces = (lambda audio, model=None: loud_stretches(audio)), heard
-    srv.choose_batch = lambda speech, length, more, capped=False: (2.0, "test") if length >= 2.0 else (
+    srv.choose_batch = lambda speech, length, more, capped=False, enough=None: (2.0, "test") if length >= 2.0 else (
         None if more else (length, "end of the audio"))
     srv.run_devtool = tool
     srv.run_devtool_lines = lambda name, header, audio, on_line: None
