@@ -298,9 +298,9 @@ final class DevPipeline {
     func isParked(_ page: String) -> Bool { parked[page]?.job != nil }
 
     /// A tab chosen under the captions. Going over to it from another
-    /// video holds both: they are paused in Chrome, the host's work on the
-    /// one left waits, and nothing goes on or begins with the new one
-    /// until Resume or Start.
+    /// video pauses both in Chrome and holds the host's work on the one
+    /// left. The host goes on at once with the new one if it was started
+    /// before; if not, nothing begins until Start.
     func choose(_ tab: ChromeScript.Tab) {
         isFinding = false
         let old = video.controlled?.id ?? job?.tabID
@@ -310,7 +310,8 @@ final class DevPipeline {
         }
         show(page: tab.url, tabID: tab.id)
         video.switchTo(tab, from: old)
-        playsOnStart = true
+        // Going on already, there is no Start to play it.
+        playsOnStart = isPaused
     }
 
     /// A processed video chosen: the same, with nothing in Chrome to show
@@ -339,8 +340,9 @@ final class DevPipeline {
         return video.tabs.first { $0.id == tab.id }?.url ?? "tab \(tab.id)"
     }
 
-    /// Puts away what is shown and shows the video at `page`, as it was
-    /// left if it was, and held either way.
+    /// Puts away what is shown, held, and shows the video at `page`: as it
+    /// was left, its job going on, if it was started before and is open in
+    /// the tab `tabID`; else blank, waiting for Start.
     private func show(page: String, tabID: Int?) {
         let old = shownPage ?? video.controlled.map(self.page(of:)) ?? ""
         player.stop()
@@ -360,7 +362,9 @@ final class DevPipeline {
         }
         switches += 1
         switchedAt = Date()
-        isPaused = true
+        // After Stop nothing goes on by itself, nor before Load has opened
+        // a processed video.
+        isPaused = run.job == nil || tabID == nil || !engine.isRunning
         playsOnStart = false
         picked = nil
         shownPage = page
@@ -956,6 +960,15 @@ final class DevPipeline {
             lastProbe = .distantPast
             return
         }
+        // A processed video chosen again after its tab was closed: Load opens
+        // it anew, from what the host kept. The tab in Chrome is another's.
+        if let picked {
+            guard !isPaused else { return }
+            await leaveVideo()
+            guard serial == switches else { return }
+            await open(picked, client: client)
+            return
+        }
         if Date().timeIntervalSince(lastProbe) >= Self.probeInterval {
             lastProbe = Date()
             let probe = await video.probeMedia()
@@ -1331,9 +1344,9 @@ final class DevPipeline {
         show(page: probe.page, tabID: probe.tabID)
         if chosen {
             video.switchTo(ChromeScript.Tab(id: probe.tabID, title: title, url: probe.page), from: current.tabID)
-            playsOnStart = true
-        } else {
-            isPaused = wasPaused
+            playsOnStart = isPaused
+        } else if !wasPaused {
+            isPaused = false
         }
     }
 

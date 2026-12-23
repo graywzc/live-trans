@@ -54,7 +54,7 @@ final class VideoSwitchTests: XCTestCase {
         XCTAssertTrue(dev.hasJobs, "the host is kept for A")
 
         dev.choose(a)
-        XCTAssertTrue(dev.isPaused, "held until Resume")
+        XCTAssertTrue(dev.isPaused, "with captioning stopped, nothing goes on")
         XCTAssertEqual(dev.job?.id, "ja")
         XCTAssertEqual(engine.captions.map(\.id), [1, 2])
         XCTAssertEqual(dev.speech, [1...2])
@@ -133,22 +133,30 @@ final class VideoSwitchTests: XCTestCase {
         XCTAssertEqual(engine.captions.count, 2)
     }
 
-    /// The host is told to hold the video left, and the one gone back to
-    /// goes on only once Resume is pressed.
-    func testTheHostHoldsTheVideoLeftAndGoesOnWhenAsked() async throws {
+    /// The host is told to hold the video left, a video not started waits
+    /// for Start, and one started before goes on when gone back to, also
+    /// when it was paused by hand.
+    func testTheHostHoldsTheVideoLeftAndGoesOnWithTheOneGoneBackTo() async throws {
         let (engine, _, dev) = startedOnA()
         JobHost.reset()
         engine.attach(JobHost.client)
         dev.start()
 
         dev.choose(b)
+        XCTAssertTrue(dev.isPaused, "B was never started")
         try await wait("A held") { JobHost.asked.contains("/prefetch/ja/pause") }
+        try await wait("told so") { dev.parked[self.a.url]?.job?.paused == true }
+        XCTAssertFalse(JobHost.asked.contains("/prefetch/ja/resume"))
         dev.choose(a)
-        try await Task.sleep(nanoseconds: 1_500_000_000)
-        XCTAssertFalse(JobHost.asked.contains("/prefetch/ja/resume"), "not before Resume")
-        dev.load()
+        XCTAssertFalse(dev.isPaused, "A was started before")
         try await wait("A goes on") { JobHost.asked.contains("/prefetch/ja/resume") }
         try await wait("told so") { dev.job?.paused == false }
+
+        dev.pause()
+        try await wait("paused by hand") { dev.job?.paused == true }
+        dev.choose(b)
+        dev.choose(a)
+        try await wait("A goes on again") { dev.job?.paused == false }
         XCTAssertEqual(engine.captions.count, 2)
 
         // Let go by the host meanwhile: its captions stay, to start again.
