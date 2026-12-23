@@ -225,6 +225,7 @@ def test_a_batch_sends_k2_s_lines_first_then_settles_them_with_its_own():
     job.lines_lock, job.stop_event = threading.Lock(), threading.Event()
     job.grid, job.heard, job.equal, job.turns = srv.CutGrid(), {}, True, []
     job.jumped_from, job.jump_made, job.finding = None, False, 0.0
+    job.looks, job.settled = [], []
     job._video = lambda seconds: seconds
     said = {0.0: {"k2": "あめだね", "nemo": "あめがふるね", "qwen": "あめがふるね"}}
     with FakeRecognizers(said):
@@ -233,6 +234,65 @@ def test_a_batch_sends_k2_s_lines_first_then_settles_them_with_its_own():
         ("あめだね", True, None), ("", None, [0.0, 3.0]), ("あめがふるね", None, None)], job.feed
     # Only the batch's own lines are the job's captions.
     assert [line["ja"] for line in job.lines] == ["あめがふるね"]
+
+
+def looking_job(seconds):
+    """A job of `seconds` of audio played ahead to 103 s while the batch
+    before is still heard, to look ahead in."""
+    job = srv.PrefetchJob.__new__(srv.PrefetchJob)
+    job.id, job.offset, job.clock, job.lines, job.feed, job.others = "test", 0.0, None, [], [], {}
+    job.lines_lock, job.stretch_lock, job.audio_lock = threading.Lock(), threading.Lock(), threading.Lock()
+    job.stop_event, job.paused, job.activity = threading.Event(), threading.Event(), srv.Activity()
+    job.grid, job.heard, job.equal, job.turns = srv.CutGrid(), {}, True, []
+    job.jumped_from, job.jump_made, job.finding, job.jumped_at = None, False, 0.0, None
+    job.looks, job.settled, job.speech_model = [], [], None
+    job.audio, job.fetch_done = silence(seconds), False
+    job.jump_to, job.play_at, job.hearing = 100.0, None, True
+    return job
+
+
+def test_the_place_jumped_to_is_looked_at_by_k2_while_the_batch_before_is_heard():
+    job = looking_job(200.0)
+    # Speech 7-9 s and 10-18 s after the place, then more after a pause.
+    saved = srv.speech_stretches
+    srv.speech_stretches = lambda audio, model=None: [(7.0, 9.0), (10.0, 18.0), (19.0, 25.0)]
+    try:
+        # Not once the batches are free to go there themselves.
+        job.hearing = False
+        assert job._place_to_look() is None
+        job.hearing = True
+        assert job._place_to_look() == 100.0
+        with FakeRecognizers({7.0: {"k2": "あめだね"}, 10.0: {"k2": "かさをもっていこう"}, 19.0: {"k2": "まだ"}}) as fake:
+            job._look_at(100.0)
+        assert not any(name in ("nemo", "qwen", "align") for name, _ in fake.asked), fake.asked
+        # Its lines are drafts at the video's times, no captions of the
+        # job's and no cuts of its grid.
+        assert [(line["ja"], line["start"], line["draft"]) for line in job.feed] == [
+            ("あめだね", 107.0, True), ("かさをもっていこう", 110.0, True)], job.feed
+        assert not job.lines and not job.grid.cuts and not job.heard
+        # Once only, until the video has played past it.
+        assert job._place_to_look() is None
+        job.jump_to = 117.0
+        assert job._place_to_look() == 117.0
+        # The batch there settles them.
+        with FakeRecognizers({7.0: {"k2": "あめだね", "nemo": "あめがふるね", "qwen": "あめがふるね"}}):
+            job._transcribe_batch(100.0, 109.5, silence(9.5), [(107.0, 109.0)], "the end")
+        assert {"ja": "", "en": "", "settles": [100.0, 109.5]} in job.feed, job.feed
+        # A look that ends after that puts no draft over its lines.
+        job.feed.clear()
+        with FakeRecognizers({7.0: {"k2": "あめだね"}, 10.0: {"k2": "かさをもっていこう"}}):
+            job._look_at(100.0)
+        assert [line["ja"] for line in job.feed] == ["かさをもっていこう"], job.feed
+    finally:
+        srv.speech_stretches = saved
+
+
+def test_a_place_not_fetched_yet_is_looked_at_once_some_of_it_is():
+    job = looking_job(105.0)
+    job.jump_to, job.play_at = None, 103.0
+    assert job._place_to_look() is None
+    job.audio = silence(110.0)
+    assert job._place_to_look() == 100.0
 
 
 def test_a_change_of_speaker_is_cut_where_the_others_heard_it_when_k2_stretches_a_word():

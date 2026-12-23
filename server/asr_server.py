@@ -750,6 +750,15 @@ SECTION_TAIL = 60.0
 # there is heard whole.
 JUMP_AHEAD = 20.0
 JUMP_LEAD = 3.0
+# How much speech makes the first batch after a jump, so its captions are
+# there in a few seconds; each batch after it takes twice the one before,
+# up to PREFETCH_SPEECH.
+JUMP_SPEECH = 8.0
+# The place jumped to is looked at right away by k2 alone, while the batch
+# before the jump is still heard (see PrefetchJob._look_ahead): in no more
+# than this much audio from there, and no less, unless it is all there is.
+LOOK_SPAN = 30.0
+LOOK_LEAST = 8.0
 
 
 class Stretch:
@@ -772,6 +781,10 @@ class Stretch:
         self.edges = []
         self.heard_all = False
         self.cut_all = False
+        # How much speech its next batch gathers: little after a jump.
+        self.enough = PREFETCH_SPEECH
+
+
 # Each caption is heard from a little before its start to a little after
 # its end, as a click on it plays it.
 OTHER_LEAD, OTHER_TAIL = 0.5, 0.3
@@ -978,6 +991,22 @@ def _unstray(chars, speech):
     return chars
 
 
+def _k2_chars(audio, a, b):
+    """What k2 hears in `a`..`b` (seconds into `audio`), as [[char, start,
+    end, False], ...] on its own times, moved by K2_LEAD."""
+    heard = []
+    run_reazon(audio, words=heard, clips=[(a, b)], piece=EQUAL_K2_PIECE)
+    return [[text, min(start + K2_LEAD, b), min(end + K2_LEAD, b), False] for text, start, end in heard if text.strip()]
+
+
+def _k2_alone(chars, began, speech):
+    """A clip of hear_equally's as k2 alone heard it, from _k2_chars'."""
+    chars = [[c, began + start, began + end, False] for c, start, end, _ in chars]
+    if speech:
+        chars = _unstray(chars, speech)
+    return {"versions": {"k2": chars}, "readings": {"k2": [c for c, *_ in chars]}, "alone": True}
+
+
 def hear_equally(audio, clips, began=0.0, cache=None, speech=None, timing=None, early=None):
     """Each of `clips` [(start, end), ...] (seconds into `audio`, which
     starts `began` into the video) heard by the three recognizers: per
@@ -1010,10 +1039,7 @@ def hear_equally(audio, clips, began=0.0, cache=None, speech=None, timing=None, 
             t0 = time.time()
             with (activity.doing("k2 captioning") if activity else contextlib.nullcontext()):
                 for k, (a, b) in enumerate(todo):
-                    heard = []
-                    run_reazon(audio, words=heard, clips=[(a, b)], piece=EQUAL_K2_PIECE)
-                    k2[k] = [[text, min(start + K2_LEAD, b), min(end + K2_LEAD, b), False]
-                             for text, start, end in heard if text.strip()]
+                    k2[k] = _k2_chars(audio, a, b)
             timing["k2"] = time.time() - t0
 
         def hear(name, worker, gate):
@@ -1048,11 +1074,7 @@ def hear_equally(audio, clips, began=0.0, cache=None, speech=None, timing=None, 
             first = {}
             for k, (a, b) in enumerate(todo):
                 if k2[k]:
-                    chars = [[c, began + start, began + end, False] for c, start, end, _ in k2[k]]
-                    if speech:
-                        chars = _unstray(chars, speech)
-                    first[key((a, b))] = {"versions": {"k2": chars}, "readings": {"k2": [c for c, *_ in chars]},
-                                          "alone": True}
+                    first[key((a, b))] = _k2_alone(k2[k], began, speech)
             try:
                 early([first.get(key(clip)) or cache.get(key(clip), {}) for clip in clips])
             except TranslatorDown:
@@ -2988,16 +3010,17 @@ def speech_stretches(audio, model=None):
     return [(s["start"] / SAMPLE_RATE, s["end"] / SAMPLE_RATE) for s in found]
 
 
-def choose_batch(speech, length, more, capped=False):
+def choose_batch(speech, length, more, capped=False, enough=None):
     """Where the next batch for Whisper ends, as (seconds, reason), or None
     to wait for more audio. `speech` is where the speech is in the audio
     from the end of the last batch on, `length` seconds of it; `more`,
     whether audio is still to come; `capped`, whether there is more already
-    than was looked at, so that waiting would show nothing new.
+    than was looked at, so that waiting would show nothing new; `enough`,
+    how much speech makes a batch (PREFETCH_SPEECH).
 
     The stretches of speech are gathered from the first on, and the batch
     ends in the first pause of GRID_HARD_PAUSE or more by which there is
-    PREFETCH_SPEECH of speech, or which is PREFETCH_FAR_GAP long: what
+    `enough` of speech, or which is PREFETCH_FAR_GAP long: what
     follows is too far off to be heard with it. An edge is always in such a
     pause, which is a cut in the grid anyway, so no caption is cut by where
     its batch happened to end; only speech that runs PREFETCH_SPAN_LIMIT
@@ -3005,6 +3028,8 @@ def choose_batch(speech, length, more, capped=False):
     PREFETCH_SPEECH. A silence of PREFETCH_FAR_GAP before the first speech
     is a batch of its own, with nothing in it. The reason is what is told
     of the cut at the edge."""
+    enough = PREFETCH_SPEECH if enough is None else enough
+
     def edge(start, end):
         return min(start + PREFETCH_CUT_LEAD, (start + end) / 2)
 
@@ -3027,7 +3052,7 @@ def choose_batch(speech, length, more, capped=False):
         if pause < GRID_HARD_PAUSE:
             continue
         told = f"pause {pause:.1f}s" + ("" if following else " or more")
-        if spoken >= PREFETCH_SPEECH or pause >= PREFETCH_FAR_GAP:
+        if spoken >= enough or pause >= PREFETCH_FAR_GAP:
             return edge(end, until), told
         if following:
             last_long = (edge(end, until), told)
@@ -3800,6 +3825,13 @@ class PrefetchJob:
         self.jumped_at = None
         self.jumped_from = None
         self.jump_made = self.jump_sent = False
+        # Whether a batch is being heard; the stretches looked at ahead of
+        # it by k2 alone, whose lines the batches there settle; and those
+        # the batches have settled, in seconds of the video (under
+        # `lines_lock`; see _look_ahead).
+        self.hearing = False
+        self.looks = []
+        self.settled = []
         # How long the speech was looked for, for the last batch.
         self.finding = 0.0
         # The speech step's findings: where the speech is, in seconds of
@@ -3874,6 +3906,8 @@ class PrefetchJob:
         threading.Thread(target=self._fetch, daemon=True).start()
         if not step or DEV_CAPTIONS:
             threading.Thread(target=self._transcribe, daemon=True).start()
+            if self.equal:
+                threading.Thread(target=self._look_ahead, daemon=True).start()
         else:
             self.captioned = self.heard_all = self.captions_kept = self.stretches[0].heard_all = True
         if step:
@@ -4065,6 +4099,7 @@ class PrefetchJob:
                 time.sleep(0.25)
                 continue
             stretch, position, boundary, window, speech, reason = batch
+            self.hearing = True
             try:
                 with self.activity.doing(self._captioning):
                     self._transcribe_batch(
@@ -4084,9 +4119,13 @@ class PrefetchJob:
                     return
                 self.fail(f"transcription: {type(exc).__name__}: {exc}")
                 return
+            finally:
+                self.hearing = False
             if self.stop_event.is_set():
                 return
             looked.pop(stretch, None)
+            if any(a < boundary - position for a, _ in speech):
+                stretch.enough = min(stretch.enough * 2, PREFETCH_SPEECH)
             stretch.edges.append(self.offset + boundary)
             stretch.ready = self.offset + boundary
 
@@ -4116,7 +4155,8 @@ class PrefetchJob:
         with self.activity.doing(self._captioning):
             speech = speech_stretches(window, model=self.speech_model)
         self.finding = time.time() - found
-        batch = choose_batch(speech, window.size / SAMPLE_RATE, more=not done, capped=capped)
+        batch = choose_batch(speech, window.size / SAMPLE_RATE, more=not done, capped=capped,
+                             enough=stretch.enough)
         if batch is None:
             return None
         length, reason = batch
@@ -4231,13 +4271,89 @@ class PrefetchJob:
                 return
             if start < stretch.ready + 1.0:
                 self.focus = stretch
+                stretch.enough = JUMP_SPEECH
                 return
             ahead = Stretch(start, stretch.end)
+            ahead.enough = JUMP_SPEECH
             stretch.end = start
             self.stretches.insert(self.stretches.index(stretch) + 1, ahead)
             self.focus = ahead
         print(f"prefetch {self.id}: timing: captions go on from {self._video(start):.0f}s, "
               f"{len(self.stretches)} stretches, {self._since_jump()} (the batch before it heard)", flush=True)
+
+    def _place_to_look(self):
+        """Where the video was played ahead to and k2 has not looked yet,
+        on the samples' clock, while the batch before it is still heard;
+        None when there is no such place, or too little audio there."""
+        with self.stretch_lock:
+            start = self.jump_to
+            if start is None and self.play_at is not None:
+                start = max(self._samples(self.play_at) - JUMP_LEAD, self.offset)
+        if start is None or not self.hearing or self.paused.is_set():
+            return None
+        if self.offset + self.fetched - start < LOOK_LEAST and not self.fetch_done:
+            return None
+        # A video played on moves the place along: looked at again only
+        # once it is past what was.
+        at = self._video(start)
+        if any(a - 0.05 <= at and at + JUMP_LEAD < b for a, b in self.looks + self.settled):
+            return None
+        return start
+
+    def _look_ahead(self):
+        """The first captions where the video is played ahead of them, by
+        k2 alone and translated, while the batch before the jump is still
+        being heard, which can take half a minute: sent as drafts, as a
+        batch's own early lines are, until the batches there settle them."""
+        while not self.stop_event.is_set() and self.state in ("running", "done") and not self.heard_all:
+            start = self._place_to_look()
+            if start is None:
+                time.sleep(0.1)
+                continue
+            try:
+                self._look_at(start)
+            except TranslatorDown:
+                return  # the batch being heard tells of it
+            except Exception as exc:
+                # Not looked at again: the batch there comes all the same.
+                print(f"prefetch {self.id}: no look ahead: {type(exc).__name__}: {exc}", flush=True)
+                self.looks.append((self._video(start), self._video(start) + LOOK_SPAN))
+
+    def _look_at(self, start):
+        """k2's lines of the first JUMP_SPEECH of speech from `start` on."""
+        t0 = time.time()
+        with self.audio_lock:
+            first = int((start - self.offset) * SAMPLE_RATE)
+            window = self.audio[first:first + int(LOOK_SPAN * SAMPLE_RATE)].copy()
+        length = window.size / SAMPLE_RATE
+        with self.activity.doing("k2 captioning"):
+            speech = speech_stretches(window, model=self.speech_model)
+            lines = []
+            if speech:
+                # From the first speech on, however long the silence before.
+                skipped = max(speech[0][0] - PREFETCH_CUT_LEAD, 0.0)
+                length = skipped + choose_batch([(a - skipped, b - skipped) for a, b in speech], length - skipped,
+                                                more=False, capped=True, enough=JUMP_SPEECH)[0]
+                speech = [(start + a, start + min(b, length)) for a, b in speech if a < length]
+                grid = CutGrid()
+                grid.add_speech(speech, start, start + length)
+                heard = []
+                for a, b in grid.clips(start, start + length):
+                    chars = _k2_chars(window, max(a - start, 0), b - start)
+                    heard.append(_k2_alone(chars, start, speech) if chars else {})
+                lines = self._on_video_clock(
+                    hear_pieces(grid, window[:int(length * SAMPLE_RATE)], start, beam_size=5, prompt="", given=heard))
+        low, high = self._video(start), self._video(start + length)
+        with self.lines_lock:
+            if self.stop_event.is_set():
+                return
+            self.looks.append((low, high))
+            # Not over what the batches have made there meanwhile.
+            lines = [{**line, "draft": True} for line in lines
+                     if not any(a < line["end"] and line["start"] < b for a, b in self.settled)]
+            self.feed.extend(lines)
+        print(f"prefetch {self.id}: timing: k2 looked ahead at {low:.0f}-{high:.0f}s, {len(lines)} lines in "
+              f"{time.time() - t0:.1f}s, {self._since_jump()}", flush=True)
 
     def _since_jump(self):
         """How long since the video was played ahead, for a log line."""
@@ -4814,11 +4930,13 @@ class PrefetchJob:
             at = next((i for i, line in enumerate(self.lines) if (line.get("start") or 0) >= self._video(start)),
                       len(self.lines))
             self.lines[at:at] = lines
-        if drafts:
-            # The early lines of the batch, whatever they were, give way to
-            # its own: a line without text, which only says so.
-            self.feed.append({"ja": "", "en": "", "settles": [round(self._video(start), 2), round(self._video(end), 2)]})
-        self.feed.extend(lines)
+            low, high = self._video(start), self._video(end)
+            if drafts or any(a < high and low < b for a, b in self.looks):
+                # The early lines of the batch, whatever they were, give way
+                # to its own: a line without text, which only says so.
+                self.feed.append({"ja": "", "en": "", "settles": [round(low, 2), round(high, 2)]})
+            self.settled.append((low, high))
+            self.feed.extend(lines)
         print(f"prefetch {self.id}: {start:.0f}-{end:.0f}s, {len(lines)} lines in {time.time() - t0:.1f}s", flush=True)
         spoken = sum(b - a for a, b in speech)
         parts = ", ".join(f"{name} {value:.1f}s" if isinstance(value, float) else f"{name} {value}"

@@ -66,6 +66,13 @@ def test_with_more_audio_than_was_looked_at_it_does_not_wait():
     assert close(end, 30.3) and reason == "pause 0.8s", (end, reason)
 
 
+def test_a_batch_told_to_gather_little_ends_in_the_first_long_pause_past_it():
+    speech = [(0.5, 5.0), (5.3, 9.0), (10.0, 20.0), (21.0, 40.0)]
+    end, reason = srv.choose_batch(speech, 60.0, more=True, enough=8.0)
+    # Not in the short pause at 5 s, nor at the exact 8 s of speech.
+    assert close(end, 9.3) and reason == "pause 1.0s", (end, reason)
+
+
 if __name__ == "__main__":
     for name, test in list(globals().items()):
         if name.startswith("test_"):
