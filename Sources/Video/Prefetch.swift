@@ -96,6 +96,19 @@ final class Prefetcher {
         scrubbedAt = Date()
     }
 
+    /// Another video was gone over to: where the one before was is let go,
+    /// an answer about it still on its way too, and the new one is asked.
+    func switched() {
+        playhead = nil
+        missedReadings = 0
+        scrubbedAt = Date()
+        followPlayhead()
+        Task {
+            while isReading { try? await Task.sleep(nanoseconds: 50_000_000) }
+            await readPlayhead()
+        }
+    }
+
     /// Moves the video to `seconds`, as the bar's thumb was dropped there.
     func scrub(to seconds: Double) {
         guard let playhead, video.send(.scrub(to: seconds)) else { return }

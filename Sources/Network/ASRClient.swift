@@ -267,6 +267,12 @@ struct ASRClient {
         case server(String)
         case badStatus(Int)
 
+        /// The server knows no such job: one from before it was started, or
+        /// one it let go to make room.
+        var isNoSuchJob: Bool {
+            if case .server("no such job") = self { true } else { false }
+        }
+
         var errorDescription: String? {
             switch self {
             case .server(let message): "GPU server error: \(message)"

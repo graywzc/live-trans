@@ -13,10 +13,8 @@ struct LiveTransApp: App {
 
     var body: some Scene {
         Window("LiveTrans", id: "captions") {
-            ContentView()
+            CaptionsRoot(book: delegate.book)
                 .environment(delegate.engine)
-                .environment(delegate.jisho)
-                .environment(delegate.analyzer)
                 .environment(delegate.panel)
                 .environment(delegate.video)
                 .environment(delegate.prefetcher)
@@ -41,8 +39,7 @@ struct LiveTransApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowObserver: NSObjectProtocol?
     let engine = CaptionEngine()
-    let jisho = JishoBrowser()
-    let analyzer = SentenceAnalyzer()
+    let book = SidePanelBook()
     let panel = SidePanel()
     let video = ChromeVideo()
     let activity = ActivityLog.shared
@@ -62,6 +59,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         devPipeline.keeps = { [panel] in panel.isDev }
         prefetcher.onSeek = { [devPipeline] in devPipeline.played(at: $0, moved: true) }
         prefetcher.onPlayhead = { [devPipeline] in devPipeline.played(at: $0) }
+        devPipeline.onSwitch = { [book, prefetcher] old, new in
+            book.turn(from: old, to: new)
+            prefetcher.switched()
+        }
+        devPipeline.onPagesOpen = { [book] in book.keep(only: $0) }
         // The activity is listed in either mode, in memory only; what was
         // listed in one goes when the other is chosen.
         activity.isEnabled = true

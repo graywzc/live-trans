@@ -239,6 +239,20 @@ final class CaptionEngine {
         captions = []
     }
 
+    /// Another video's captions in place of those shown.
+    func show(_ captions: [Caption]) {
+        self.captions = captions
+        partialText = ""
+        onCaptionsPlaced?()
+    }
+
+    /// A server that is up put in place without starting one, for tests.
+    func attach(_ client: ASRClient) {
+        self.client = client
+        serverCanPrefetch = true
+        status = .listening("test")
+    }
+
     private func run() async {
         if listensToMac, makeSource() is InputDeviceSource {
             status = .connecting("Checking audio input…")

@@ -104,8 +104,12 @@ struct SidePanelView: View {
             switch panel.tab {
             case .jisho:
                 WebView(webView: browser.webView)
+                    // Each video has a page of its own (SidePanelBook).
+                    .id(ObjectIdentifier(browser))
                     .onAppear(perform: browser.loadHomeIfBlank)
-            case .analysis: AnalysisView()
+            case .analysis:
+                AnalysisView()
+                    .id(ObjectIdentifier(analyzer))
             }
         }
     }

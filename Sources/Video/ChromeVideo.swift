@@ -20,6 +20,8 @@ final class ChromeVideo {
 
     enum Command: Equatable {
         case toggle
+        /// Plays on from where it is, whether or not it was paused.
+        case play
         case skip(seconds: Double)
         /// Plays from a sentence, in the tab it was heard in, a little
         /// before it and past its end so no word is clipped; `exact` plays
@@ -118,6 +120,8 @@ final class ChromeVideo {
     /// video once checked.
     private(set) var tabs: [ChromeScript.Tab] = []
     private(set) var isLoadingTabs = false
+    /// When Chrome was asked for them.
+    @ObservationIgnored private(set) var tabsAt = Date.distantPast
 
     private var inFlight = false
     /// Chrome has answered this session, so it's running and LiveTrans is
@@ -206,8 +210,44 @@ final class ChromeVideo {
         save(tab)
     }
 
-    /// Opens `url` in a new tab of Chrome's front window, and stays on it.
-    /// Nil when Chrome would not.
+    /// Goes over to `tab`: brought to the front of its Chrome window, with
+    /// its video paused, and so is the one in the tab `old`. Chrome is not
+    /// made the app in front.
+    func switchTo(_ tab: ChromeScript.Tab, from old: Int?) {
+        pin(tab)
+        state = .paused
+        pause(old, showing: tab.id)
+    }
+
+    /// Pauses the video in the tab `old`; and with `shown`, brings that tab
+    /// to the front of its window and pauses its video too. In line with
+    /// the other commands, so what is asked of Chrome next finds it done.
+    func pause(_ old: Int?, showing shown: Int? = nil) {
+        guard hasReachedChrome, !NSRunningApplication.runningApplications(withBundleIdentifier: ChromeScript.bundleID).isEmpty else { return }
+        let source = ChromeScript.switchSource(from: old, to: shown)
+        queue.async {
+            if case .failure(let failure) = ChromeScript.runForText(source) { print("switch: \(failure.message)") }
+        }
+    }
+
+    /// Plays the chosen tab's video on, after a switch paused it. Never
+    /// dropped for another command being on its way, as a click is.
+    func play() {
+        guard hasReachedChrome, let id = controlled?.id,
+              !NSRunningApplication.runningApplications(withBundleIdentifier: ChromeScript.bundleID).isEmpty else { return }
+        let source = ChromeScript.source(for: .play, pinned: id, preferring: nil)
+        queue.async {
+            let outcome = ChromeScript.run(source)
+            Task { @MainActor in
+                if case .controlled(let tab, let playing) = outcome, self.controlled?.id == tab.id {
+                    self.state = playing ? .playing : .paused
+                }
+            }
+        }
+    }
+
+    /// Opens `url` in a new tab of Chrome's front window. Nil when Chrome
+    /// would not. The caller stays on it with `pin`.
     func open(_ video: ProcessedVideo) async -> ChromeScript.Tab? {
         let source = ChromeScript.openSource(video.page)
         let outcome = await withCheckedContinuation { continuation in
@@ -217,9 +257,7 @@ final class ChromeVideo {
             return nil
         }
         hasReachedChrome = true
-        let tab = ChromeScript.Tab(id: id, title: video.label, url: video.page)
-        pin(tab)
-        return tab
+        return ChromeScript.Tab(id: id, title: video.label, url: video.page)
     }
 
     /// Automatic found its video: kept from now on, until another tab is
@@ -251,6 +289,7 @@ final class ChromeVideo {
 
     private func list(reportingProblems: Bool) {
         isLoadingTabs = true
+        let asked = Date()
         let source = ChromeScript.listSource
         queue.async {
             let listing = ChromeScript.runForText(source)
@@ -259,6 +298,7 @@ final class ChromeVideo {
                 case .success(let text):
                     self.hasReachedChrome = true
                     let listed = ChromeScript.tabs(fromListing: text)
+                    self.tabsAt = asked
                     self.restore(from: listed)
                     if self.pinned == nil {
                         self.linked = ChromeScript.automaticTarget(in: listed, remembered: self.linked?.id)
@@ -471,6 +511,8 @@ enum ChromeScript {
         switch command {
         case .toggle:
             "if (v.paused) { v.play(); } else { v.pause(); }"
+        case .play:
+            "if (v.paused) v.play();"
         case .skip(let seconds):
             "v.currentTime = Math.min(Math.max(v.currentTime + (\(seconds)), 0), v.duration || Infinity);"
         case .seek(let moment, let exact):
@@ -686,6 +728,38 @@ enum ChromeScript {
                 end repeat
             end repeat
             return out
+        end tell
+        """
+    }
+
+    /// Pauses the video in the tab `old`, then puts `new` in front in its
+    /// window and pauses its video: in that order, as a tab asleep in the
+    /// background answers only once it is in front. A tab that is gone, or
+    /// won't answer, is passed over.
+    static func switchSource(from old: Int?, to new: Int?) -> String {
+        let pause = appleScriptString(javaScript("v.pause();"))
+        func step(_ id: Int, fronting: Bool) -> String {
+            """
+                repeat with wi from 1 to count windows
+                    set ids to (get id of every tab of window wi)
+                    repeat with ti from 1 to count ids
+                        if item ti of ids = "\(id)" then
+                            \(fronting ? "set active tab index of window wi to ti" : "")
+                            try
+                                with timeout of 2 seconds
+                                    execute tab ti of window wi javascript \(pause)
+                                end timeout
+                            end try
+                        end if
+                    end repeat
+                end repeat
+            """
+        }
+        let steps = [old.flatMap { $0 == new ? nil : step($0, fronting: false) }, new.map { step($0, fronting: true) }]
+        return """
+        tell application id "\(bundleID)"
+        \(steps.compactMap { $0 }.joined(separator: "\n"))
+            return "done"
         end tell
         """
     }
